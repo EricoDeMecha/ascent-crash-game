@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex" />
+    <title>Ascent · House</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230e1128'/%3E%3Cpath d='M7 24V14M13 24V9M19 24v-7M25 24V6' stroke='%23338ced' stroke-width='3.4' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <script type="module" crossorigin src="/assets/admin-DFSqfHdK.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/style-CEW77E0Y.js">
+    <link rel="stylesheet" crossorigin href="/assets/style-ZxpvNjsp.css">
+    <link rel="stylesheet" crossorigin href="/assets/admin-BlN9n5-4.css">
+  </head>
+  <body class="admin">
+    <header class="a-top">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="#171b3a" />
+          <path d="M7 24V14M13 24V9M19 24v-7M25 24V6" stroke="#338ced" stroke-width="3.4" stroke-linecap="round" />
+        </svg>
+        <span class="brand-name">ASCENT</span>
+        <span class="a-tag">House</span>
+      </div>
+      <div class="a-top-right">
+        <span class="a-status" id="status"><i></i><span id="status-text">Connecting</span></span>
+        <a class="a-btn" id="open-game" href="/" target="_blank" rel="noopener">Open the game ↗</a>
+        <button class="a-btn" id="signout" hidden>Sign out</button>
+      </div>
+    </header>
+
+    <main class="a-main" id="dash" hidden>
+      <div class="a-notice" id="notice" hidden></div>
+
+      <section class="kpis" id="kpis" aria-label="Key figures"></section>
+
+      <section class="a-row two">
+        <div class="card live" id="live" aria-label="Live round"></div>
+        <div class="card" aria-label="System health">
+          <div class="card-head"><h2>Health</h2><span class="muted" id="health-at"></span></div>
+          <div class="health" id="health"></div>
+        </div>
+      </section>
+
+      <section class="a-row two-one">
+        <div class="card">
+          <div class="card-head">
+            <h2>House result, cumulative</h2>
+            <span class="muted" id="cum-sub"></span>
+          </div>
+          <div class="chart" id="chart-cum"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>Crash points</h2>
+            <span class="muted" id="dist-sub"></span>
+          </div>
+          <div class="legend">
+            <span><i class="sw obs"></i>Observed</span>
+            <span><i class="sw exp"></i>Expected at the house edge</span>
+          </div>
+          <div class="chart short" id="chart-dist"></div>
+          <details class="table-view">
+            <summary>Table</summary>
+            <table id="dist-table"></table>
+          </details>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>House result per round</h2>
+          <div class="legend inline">
+            <span><i class="sw won"></i>House won</span>
+            <span><i class="sw lost"></i>House lost</span>
+          </div>
+        </div>
+        <div class="chart short" id="chart-bars"></div>
+      </section>
+
+      <section class="a-row four">
+        <div class="card tall">
+          <div class="card-head"><h2>Recent rounds</h2><span class="muted" id="rounds-sub"></span></div>
+          <div class="table-wrap"><table id="rounds-table"></table></div>
+        </div>
+        <div class="card tall">
+          <div class="card-head"><h2>Top winners</h2><span class="muted">against their deposits</span></div>
+          <div class="table-wrap"><table id="winners"></table></div>
+        </div>
+        <div class="card tall">
+          <div class="card-head"><h2>Top losers</h2><span class="muted">against their deposits</span></div>
+          <div class="table-wrap"><table id="losers"></table></div>
+        </div>
+        <div class="card tall">
+          <div class="card-head"><h2>Biggest wins</h2><span class="muted">last 500 rounds</span></div>
+          <div class="table-wrap"><table id="bigwins"></table></div>
+        </div>
+      </section>
+    </main>
+
+    <dialog class="dialog" id="login">
+      <form method="dialog" id="login-form">
+        <h2>House dashboard</h2>
+        <p class="muted">
+          Enter the admin token. <code>make up</code> prints a link with it, or set <code>admin.token</code> in crash.yaml.
+        </p>
+        <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Admin token" />
+        <p class="error" id="login-error"></p>
+        <div class="dialog-actions"><button type="submit" class="primary">Open</button></div>
+      </form>
+    </dialog>
+  </body>
+</html>

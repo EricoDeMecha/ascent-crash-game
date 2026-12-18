@@ -1,0 +1,692 @@
+/* House dashboard. Builds on the game's tokens (style.css); chart colours are
+   the dataviz reference dark steps, validated against --panel (#10132a):
+   blue/red diverging pair, status colours paired with an icon and a label. */
+
+.admin {
+  --series-won: #338ced; /* house won: blue */
+  --series-lost: #eb6263; /* house lost: red */
+  --series-1: #338ced;
+  --text-primary: #eef0fb;
+  --text-secondary: #8d94b8;
+  --grid: rgba(160, 172, 255, 0.09);
+  --axis: rgba(160, 172, 255, 0.22);
+  --good: #0aac23;
+  --warning: #fbb315;
+  --critical: #dc3c3d;
+  --info: #8d94b8;
+  height: auto;
+  min-height: 100%;
+}
+
+/* Layout classes set display; the hidden attribute must still win. */
+.admin [hidden] {
+  display: none !important;
+}
+
+.admin code {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.92em;
+  color: #c9cdea;
+}
+
+.a-top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 60px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(8, 10, 20, 0.85);
+  backdrop-filter: blur(12px);
+}
+
+.a-tag {
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9cc8f7;
+  background: rgba(51, 140, 237, 0.14);
+  border: 1px solid rgba(51, 140, 237, 0.3);
+}
+
+.a-top-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.a-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.a-status i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--info);
+}
+
+.a-status.st-good i {
+  background: var(--good);
+  box-shadow: 0 0 0 3px rgba(10, 172, 35, 0.2);
+}
+
+.a-status.st-warning i {
+  background: var(--warning);
+}
+
+.a-status.st-critical i {
+  background: var(--critical);
+}
+
+.a-btn {
+  height: 34px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: #c9cdea;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.a-btn:hover {
+  border-color: var(--line-2);
+}
+
+.a-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 20px 32px;
+  max-width: 1680px;
+  margin: 0 auto;
+}
+
+.a-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(141, 148, 184, 0.08);
+  border: 1px solid var(--line-2);
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+/* --------------------------------------------------------------- KPI tiles */
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, var(--panel), #0d1024);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+
+.kpi small {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kpi b {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.kpi span {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------- cards */
+
+.a-row {
+  display: grid;
+  gap: 14px;
+}
+
+.a-row.two {
+  grid-template-columns: 1.6fr 1fr;
+}
+
+.a-row.two-one {
+  grid-template-columns: 2fr 1fr;
+}
+
+.a-row.four {
+  grid-template-columns: 1.5fr 1fr 1fr 1fr;
+}
+
+.card {
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--panel), #0d1024);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+
+.card.tall {
+  display: flex;
+  flex-direction: column;
+  max-height: 460px;
+}
+
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.card-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.card-head .muted {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* --------------------------------------------------------------- status badges: icon + label + colour */
+
+.st {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.st i {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 900;
+  color: #0a0c18;
+}
+
+.st-good i {
+  background: var(--good);
+}
+
+.st-warning i {
+  background: var(--warning);
+}
+
+.st-critical i {
+  background: var(--critical);
+  color: #fff;
+}
+
+.st-info i {
+  background: var(--info);
+}
+
+/* --------------------------------------------------------------- live round */
+
+.phase {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.live-grid {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  gap: 16px;
+  align-items: center;
+}
+
+.live-mult small,
+.live-stats small {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.live-mult b {
+  font-size: 44px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px 16px;
+}
+
+.live-stats b {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.exposure {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.exp-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-secondary);
+}
+
+.exp-line b {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.meter {
+  height: 10px;
+  margin: 10px 0 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.meter i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 6px;
+  transition:
+    width 0.15s linear,
+    background 0.3s;
+}
+
+.fill-good {
+  background: var(--good);
+}
+
+.fill-warning {
+  background: var(--warning);
+}
+
+.fill-critical {
+  background: var(--critical);
+}
+
+.exp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+/* --------------------------------------------------------------- health */
+
+.health {
+  display: flex;
+  flex-direction: column;
+}
+
+.h-row {
+  display: grid;
+  grid-template-columns: 120px 150px 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.h-row:last-child {
+  border-bottom: 0;
+}
+
+.h-name {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.h-detail {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+/* --------------------------------------------------------------- charts */
+
+.chart {
+  position: relative;
+  height: 260px;
+}
+
+.chart.short {
+  height: 200px;
+}
+
+.chart svg {
+  display: block;
+  overflow: visible;
+}
+
+.chart .grid {
+  stroke: var(--grid);
+  stroke-width: 1;
+}
+
+.chart .zero {
+  stroke: var(--axis);
+  stroke-width: 1;
+}
+
+.chart .ax {
+  fill: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart .line {
+  fill: none;
+  stroke: var(--series-1);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart .area {
+  fill: var(--series-1);
+  fill-opacity: 0.12;
+}
+
+.chart .dot {
+  fill: var(--series-1);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.chart .cross {
+  stroke: var(--axis);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart .won {
+  fill: var(--series-won);
+}
+
+.chart .lost {
+  fill: var(--series-lost);
+}
+
+.chart .obs {
+  fill: var(--series-1);
+}
+
+.chart .exp {
+  stroke: var(--text-primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.chart .hover-band {
+  fill: rgba(255, 255, 255, 0.04);
+}
+
+.chart .empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+.tip {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(21, 25, 55, 0.96);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.8);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.legend {
+  display: flex;
+  gap: 16px;
+  margin: -4px 0 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.legend.inline {
+  margin: 0;
+}
+
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sw {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.sw.obs {
+  background: var(--series-1);
+}
+
+.sw.won {
+  background: var(--series-won);
+}
+
+.sw.lost {
+  background: var(--series-lost);
+}
+
+.sw.exp {
+  height: 2px;
+  width: 14px;
+  border-radius: 1px;
+  background: var(--text-primary);
+}
+
+.table-view {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.table-view summary {
+  cursor: pointer;
+}
+
+/* --------------------------------------------------------------- tables */
+
+.table-wrap {
+  overflow: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--raise) transparent;
+}
+
+.admin table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  text-align: right;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line-2);
+}
+
+.admin td {
+  text-align: right;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.admin th:first-child,
+.admin td:first-child {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 150px;
+}
+
+.admin tr.dim td {
+  color: var(--text-secondary);
+}
+
+.admin td.muted {
+  text-align: left;
+}
+
+.admin tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+/* --------------------------------------------------------------- narrow screens */
+
+@media (max-width: 1300px) {
+  .kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .a-row.four {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 960px) {
+  .a-row.two,
+  .a-row.two-one,
+  .a-row.four {
+    grid-template-columns: 1fr;
+  }
+  .kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .h-row {
+    grid-template-columns: 110px 1fr;
+  }
+  .h-detail {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 600px) {
+  .a-top {
+    padding: 0 12px;
+  }
+  .a-top .brand-name,
+  #open-game {
+    display: none;
+  }
+  .a-main {
+    padding: 12px 12px 24px;
+  }
+  .kpi b {
+    font-size: 22px;
+  }
+  .live-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .live-mult b {
+    font-size: 36px;
+  }
+  .exp-line {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .exp-foot {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .admin td,
+  .admin th {
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+  /* the time column of recent rounds */
+  #rounds-table th:nth-child(2),
+  #rounds-table td:nth-child(2):not([colspan]) {
+    display: none;
+  }
+  .a-notice {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+}

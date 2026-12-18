@@ -1,0 +1,78 @@
+# crash.yaml: configuration for every binary (dev, engined, gateway, ledger).
+#
+# Each binary reads ./crash.yaml, or the file named by -config or
+# $CRASH_CONFIG. Flags override what is here; what is not here takes the
+# built-in default. Any value may read the environment as ${VAR} or
+# ${VAR:-default}. Keep secrets (the database password) in the environment.
+#
+# Units: money in dollars ("0.10", "10_000"), multipliers with an x, the house
+# edge in percent, durations as Go durations ("5s", "100ms", "168h").
+#
+# Print the effective configuration with: go run ./cmd/dev -print-config
+
+nats:
+  url: nats://127.0.0.1:4222   # engined, gateway and ledger connect here; dev embeds its own
+  replicas: 1                  # JetStream replicas for the event stream: 3 in production
+  retention: 168h              # how long the event stream keeps events
+
+database:
+  # Postgres ledger. Empty: balances live in memory and are lost on restart.
+  url: ${CRASH_DATABASE_URL}
+
+# The game's public rules. Changing any of these changes the published odds or
+# limits: treat an edit as a release and announce it.
+game:
+  name: main
+  salt: dev-salt               # public salt committed before launch; engined requires a real one
+  chain_length: 1000000        # rounds in the hash chain, used when the game is first created
+  betting_window: 5s
+  house_edge: 3.00%            # players get back 97% of their stakes on average
+  curve_k: 6e-05               # growth per millisecond, m(t) = e^(k·t): 2x at ~11.6s
+  min_bet: 0.10
+  max_bet: 10_000
+  max_profit: 1_000_000        # per bet; a bet auto cashes out where profit would pass it
+  max_round_loss: 10_000_000   # the most the house can lose in one round; 0 = no cap
+  max_multiplier: 1000000x     # the round stops here and pays everyone still in
+  starting_balance: 1000       # play money each new player gets; 0 for real money
+
+engine:
+  lease_ttl: 6s                # a dead leader's game is down this long before a standby takes over
+  holder: ""                   # name in the lease, for operators; empty = host:pid
+
+gateway:
+  addr: :8080
+  dev_auth: true               # trust ?user= on the WebSocket URL. Development only.
+  web: ""                      # directory of the game page served at /, e.g. cmd/dev/web (cmd/dev embeds its own)
+  origins: []                  # extra browser origins allowed to connect, e.g. play.example.com
+  flush_interval: 100ms        # how often bet and cash-out feeds go out
+  feed_size: 20                # largest entries per feed message
+  send_buffer: 256             # queued messages per connection before it is dropped
+  read_limit: 4096             # largest client message, in bytes
+  rate_per_second: 10          # client messages per second
+  rate_burst: 20
+  max_in_flight: 4             # concurrent requests per connection
+  request_timeout: 5s          # per request to the engine
+  ping_interval: 25s
+  leaderboard_interval: 3s     # how often clients get the standings; negative = off
+  leaderboard_size: 10
+
+ledger:
+  orphan_age: 5m               # how old an unplaced stake must be before it is reported
+  adopt_stream: false          # apply a replaced event stream as it is (after accounting for the gap)
+
+# The house dashboard at /admin: live round and exposure, profit, RTP, players,
+# ledger health. Served by the gateway when a token is set. Empty: off, except
+# that cmd/dev makes up a token each run and logs the dashboard's URL.
+admin:
+  token: ${CRASH_ADMIN_TOKEN:-}
+
+# cmd/dev only: everything in one process, with bots.
+dev:
+  addr: 127.0.0.1:8080         # where the game page is served
+  nats_port: 4222              # embedded NATS; a busy port falls back to a free one
+  bots: 600
+  fast: false                  # curve 5x faster: 2x at ~2.3s
+
+log:
+  level: info                  # debug, info, warn, error
+  format: text                 # text or json

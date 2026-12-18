@@ -1,0 +1,30 @@
+# NATS (with JetStream) and Postgres for running the services as separate
+# processes. Development settings: no auth on NATS, a fixed Postgres password.
+#
+#   make up          (or make stack-up; see `make help` and the README)
+services:
+  nats:
+    image: nats:alpine
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "4222:4222" # clients
+      - "8222:8222" # monitoring: http://localhost:8222
+    volumes:
+      # The event log. The ledger's position counts events in this stream,
+      # so losing it stops the ledger until an operator adopts a new one.
+      - nats-data:/data
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: crash
+      POSTGRES_PASSWORD: crash
+      POSTGRES_DB: crash
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql
+
+volumes:
+  nats-data:
+  pg-data:

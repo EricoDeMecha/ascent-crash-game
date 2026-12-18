@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Ascent · live multiplier game</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='1' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%232de2e6'/%3E%3Cstop offset='1' stop-color='%23ff3ea5'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='%230e1128'/%3E%3Cpath d='M6 25 C14 24 20 18 26 7' stroke='url(%23g)' stroke-width='3.4' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='26' cy='7' r='3.2' fill='%23fff'/%3E%3C/svg%3E"
+    />
+    <script type="module" crossorigin src="/assets/main-DCxjJ-Yc.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/style-CEW77E0Y.js">
+    <link rel="stylesheet" crossorigin href="/assets/style-ZxpvNjsp.css">
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+            <defs>
+              <linearGradient id="brand-g" x1="0" y1="1" x2="1" y2="0">
+                <stop offset="0" stop-color="#2de2e6" />
+                <stop offset="1" stop-color="#ff3ea5" />
+              </linearGradient>
+            </defs>
+            <rect width="32" height="32" rx="9" fill="#171b3a" />
+            <path d="M6 25 C14 24 20 18 26 7" stroke="url(#brand-g)" stroke-width="3.4" fill="none" stroke-linecap="round" />
+            <circle cx="26" cy="7" r="3.2" fill="#fff" />
+          </svg>
+          <span class="brand-name">ASCENT</span>
+          <span class="live-badge" id="conn"><i></i><span id="conn-text">Connecting</span></span>
+        </div>
+        <div class="top-right">
+          <div class="balance-chip" title="Your balance">
+            <span class="balance-label">Balance</span>
+            <span class="balance-value" id="balance">—</span>
+          </div>
+          <button class="user-chip" id="user-chip" title="Change your player name">
+            <img class="avatar" id="me-avatar" alt="" />
+            <span id="me-name"></span>
+            <svg viewBox="0 0 16 16" class="chev" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="layout">
+        <aside class="panel bets-panel">
+          <nav class="tabs" id="tabs" role="tablist">
+            <button role="tab" data-tab="all" class="active">All bets</button>
+            <button role="tab" data-tab="mine">My bets</button>
+            <button role="tab" data-tab="top">Standings</button>
+          </nav>
+
+          <section class="tab-body active" data-body="all">
+            <div class="round-summary">
+              <div class="summary-left">
+                <div class="avatar-stack" id="stack"></div>
+                <div class="summary-count"><b id="sum-left">0</b><span id="sum-of">/<b id="sum-bets">0</b></span> <span id="sum-label">bets</span></div>
+              </div>
+              <div class="summary-right">
+                <b id="sum-paid">$0.00</b>
+                <span>Total paid</span>
+              </div>
+              <div class="summary-bar"><i id="sum-bar"></i></div>
+            </div>
+            <div class="table-head"><span>Player</span><span>Bet</span><span>Mult.</span><span>Win</span></div>
+            <div class="rows" id="rows"></div>
+            <div class="rows-more" id="rows-more"></div>
+          </section>
+
+          <section class="tab-body" data-body="mine">
+            <div class="table-head mine"><span>Round</span><span>Bet</span><span>Mult.</span><span>Win</span></div>
+            <div class="rows" id="mine-rows"></div>
+          </section>
+
+          <section class="tab-body" data-body="top">
+            <div class="you-card" id="you-card"></div>
+            <div class="table-head top"><span>#</span><span>Player</span><span>Balance</span></div>
+            <div class="rows" id="board-rows"></div>
+          </section>
+
+          <footer class="panel-foot">
+            <button class="fair-link" id="fair-link">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1l5.5 2v4.2c0 3.4-2.3 6.2-5.5 7.3C4.8 13.4 2.5 10.6 2.5 7.2V3L8 1z" /><path d="M5.5 8l1.7 1.7L10.6 6.3" class="tick" /></svg>
+              Provably fair
+            </button>
+            <span class="muted" id="round-label"></span>
+          </footer>
+        </aside>
+
+        <section class="play">
+          <div class="history-bar">
+            <div class="history" id="history"></div>
+            <button class="history-more" id="history-more" title="Round history">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" /><path d="M8 4.8V8l2.2 1.5" /></svg>
+            </button>
+          </div>
+
+          <div class="stage" id="stage">
+            <div class="overlay" id="overlay">
+              <div class="overlay-kicker" id="kicker"></div>
+              <div class="overlay-mult" id="mult">1.00x</div>
+              <div class="overlay-sub" id="sub"></div>
+            </div>
+            <div class="stage-players" id="stage-players"></div>
+          </div>
+
+          <div class="controls panel" id="controls">
+            <div class="bet-card">
+              <div class="session" id="session"></div>
+              <div class="bet-left">
+                <div class="field-label">Bet amount</div>
+                <div class="stepper">
+                  <button class="step" id="minus" aria-label="Decrease">−</button>
+                  <div class="amount-wrap"><span>$</span><input id="amount" inputmode="decimal" autocomplete="off" value="10.00" /></div>
+                  <button class="step" id="plus" aria-label="Increase">+</button>
+                </div>
+                <div class="chips" id="chips">
+                  <button data-add="100">+1</button>
+                  <button data-add="1000">+10</button>
+                  <button data-add="10000">+100</button>
+                  <button data-op="half">½</button>
+                  <button data-op="double">2×</button>
+                  <button data-op="max">Max</button>
+                </div>
+                <label class="auto-row">
+                  <span class="switch"><input type="checkbox" id="auto-on" /><i></i></span>
+                  <span>Auto cash-out at</span>
+                  <span class="auto-input"><input id="auto" inputmode="decimal" autocomplete="off" value="2.00" /><span>x</span></span>
+                </label>
+              </div>
+              <button class="action" id="action">
+                <span class="action-title" id="action-title">Bet</span>
+                <span class="action-amount" id="action-amount">$10.00</span>
+                <span class="action-hint" id="action-hint">Space</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <div class="toasts" id="toasts" aria-live="polite"></div>
+
+      <dialog id="name-dialog" class="dialog">
+        <form method="dialog" id="name-form">
+          <h2>Choose your player name</h2>
+          <p class="muted">No sign-up. Everyone, you and 600 bots, starts with the same balance. Your name is how the standings know you.</p>
+          <input id="name-input" maxlength="32" autocomplete="off" spellcheck="false" />
+          <p class="error" id="name-error"></p>
+          <div class="dialog-actions">
+            <button type="button" class="ghost" id="name-random">Random</button>
+            <button type="submit" class="primary">Play</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog id="fair-dialog" class="dialog wide">
+        <div class="dialog-head">
+          <h2>Provably fair</h2>
+          <button class="close" id="fair-close" aria-label="Close">×</button>
+        </div>
+        <p class="muted">
+          Every round's crash point is fixed before any bet, by a chain of SHA-256 hashes published in advance. When a round ends
+          its seed is revealed: your browser checks it below, with no trust in the server.
+        </p>
+        <div class="fair-rounds" id="fair-rounds"></div>
+        <div class="fair-detail" id="fair-detail"></div>
+      </dialog>
+    </div>
+  </body>
+</html>
