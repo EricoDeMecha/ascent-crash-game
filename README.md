@@ -31,6 +31,7 @@ with 600 bots to play against.
 - [Development](#development)
 - [Project layout](#project-layout)
 - [Disclaimer](#disclaimer)
+- [License](#license)
 
 ## Features
 
@@ -342,3 +343,7 @@ shared for learning and research, not as a product.
   licence in every jurisdiction served, and the controls those licences demand.
 - **No warranty.** The code is provided as is. The scaling design has not been load
   tested at production scale, so treat its claims as design intent, not measured results.
+
+## License
+
+Released under the [MIT License](LICENSE).
