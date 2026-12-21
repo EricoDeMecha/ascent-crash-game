@@ -15,10 +15,19 @@ export interface ClientBet {
   reason?: string;
 }
 
+export type Scheme = 'salted' | 'client_seeds';
+
+export interface ClientSeed {
+  player: string; // masked: first and last characters only
+  seed: string;
+}
+
 export interface RoundResult {
   round: number;
   crash: number;
   seed: string;
+  scheme: Scheme;
+  client_seeds?: ClientSeed[];
 }
 
 export interface Limits {
@@ -28,6 +37,7 @@ export interface Limits {
   max_profit: number;
   edge_bp: number;
   salt: string;
+  scheme: Scheme;
 }
 
 export interface StateMsg {
@@ -72,7 +82,7 @@ export type ServerMsg =
   | StateMsg
   | { type: 'round_opened'; round: number; betting_ends: number; seed_hash: string }
   | { type: 'round_started'; round: number; started_at: number; k: number }
-  | { type: 'round_ended'; round: number; crash: number; end: number; seed: string }
+  | ({ type: 'round_ended'; end: number } & RoundResult)
   | { type: 'round_aborted'; round: number }
   | { type: 'bets' | 'cashouts'; round: number; count: number; total: number; recent: FeedItem[] | null }
   | { type: 'bet_update'; bet: ClientBet }
@@ -83,6 +93,6 @@ export type ServerMsg =
   | { type: 'error'; error: ErrorBody };
 
 export type ClientMsg =
-  | { type: 'bet'; id: string; amount: number; auto_cashout?: number }
+  | { type: 'bet'; id: string; amount: number; auto_cashout?: number; client_seed?: string }
   | { type: 'cashout'; id: string; bet: string }
   | { type: 'time'; t: number };

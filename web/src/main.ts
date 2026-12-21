@@ -1,5 +1,6 @@
 import '@fontsource-variable/inter';
 import './style.css';
+import { clientSeed } from './fair';
 import { mult, usd } from './format';
 import { reloadIfNewBuild } from './version';
 import { Connection, type Result } from './net';
@@ -84,7 +85,7 @@ async function placeBet(amount: number, auto: number): Promise<void> {
   ctl.busy = true;
   game.touch('bet');
   const id = `r${game.round}-${Math.random().toString(36).slice(2, 8)}`;
-  const msg = { type: 'bet' as const, id, amount, ...(auto ? { auto_cashout: auto } : {}) };
+  const msg = { type: 'bet' as const, id, amount, client_seed: clientSeed(), ...(auto ? { auto_cashout: auto } : {}) };
   let res: Result = await conn.request(msg);
   // The bet id is the idempotency key: resending it can never bet twice.
   if (!res.ok && res.error?.code === 'timeout' && conn.open) res = await conn.request(msg);

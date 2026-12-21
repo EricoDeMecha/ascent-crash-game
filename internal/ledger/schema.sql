@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS rounds (
     paid      bigint,
     PRIMARY KEY (game, round)
 );
+-- How the crash point was made ('salted' or 'client_seeds'), and for
+-- client-seeded rounds the players and seeds that made it.
+ALTER TABLE rounds ADD COLUMN IF NOT EXISTS scheme text;
+ALTER TABLE rounds ADD COLUMN IF NOT EXISTS client_seeds jsonb;
 
 CREATE TABLE IF NOT EXISTS accounts (
     id      text PRIMARY KEY,  -- 'user:<id>', 'house:<game>' or 'external'

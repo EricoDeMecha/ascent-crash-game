@@ -455,7 +455,7 @@ func (g *Gateway) onSnapshot(ctx context.Context, rep bus.SnapshotReply) {
 		}
 	}
 	for _, h := range s.History {
-		st.history = append(st.history, roundResult{Round: h.Round, Crash: h.CrashX100, Seed: h.Seed.String()})
+		st.history = append(st.history, toRoundResult(h))
 	}
 	g.st = st
 	g.newBets, g.newCash = g.newBets[:0], g.newCash[:0]
@@ -542,7 +542,8 @@ func (g *Gateway) apply(ev engine.Event, emit bool) {
 		}
 		st.phase = engine.PhaseEnded
 		g.recordRound(bus.AdminRound{Round: e.Round, EndedAt: e.At, Status: "ended", Crash: e.CrashX100, Bets: int64(e.Bets), Wagered: e.Wagered, Paid: e.Paid})
-		st.history = append(st.history, roundResult{Round: e.Round, Crash: e.CrashX100, Seed: e.Seed.String()})
+		res := toRoundResult(e)
+		st.history = append(st.history, res)
 		if n := len(st.history); n > historyLen {
 			st.history = slices.Delete(st.history, 0, n-historyLen)
 		}
@@ -556,7 +557,7 @@ func (g *Gateway) apply(ev engine.Event, emit bool) {
 			}
 		}
 		if emit {
-			g.broadcast(roundEndedMsg{Type: "round_ended", Round: e.Round, Crash: e.CrashX100, End: e.EndX100, Seed: e.Seed.String()})
+			g.broadcast(roundEndedMsg{Type: "round_ended", roundResult: res, End: e.EndX100})
 		}
 
 	case engine.RoundAborted:
@@ -876,6 +877,7 @@ func (g *Gateway) request(c *client, m inMsg) {
 			UserID:      c.user,
 			Amount:      m.Amount,
 			AutoCashout: m.AutoCashout,
+			ClientSeed:  m.ClientSeed,
 		})
 	} else {
 		bet, err = g.eng.Cashout(ctx, c.user, engineBetID(c.user, m.Bet))

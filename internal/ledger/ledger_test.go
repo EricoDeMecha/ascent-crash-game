@@ -419,7 +419,8 @@ func TestWriterAppliesEachEventOnce(t *testing.T) {
 		placed(1, "ben", "b1", 200),
 		engine.RoundStarted{Round: 1},
 		cashed(1, "ann", "a1", 100, 250),
-		engine.RoundEnded{Round: 1, CrashX100: 300, Seed: fair.Seed{7}, Bets: 2, Wagered: 300, Paid: 250},
+		engine.RoundEnded{Round: 1, CrashX100: 300, Seed: fair.Seed{7}, Bets: 2, Wagered: 300, Paid: 250,
+			Scheme: fair.SchemeClientSeeds, ClientSeeds: []fair.ClientSeed{{Player: "ann", Seed: "s1"}, {Player: "ben", Seed: "s2"}}},
 	)
 	writer := startWriter(t, db, stream)
 	waitPosition(t, writer, stream)
@@ -441,13 +442,15 @@ func TestWriterAppliesEachEventOnce(t *testing.T) {
 		t.Errorf("ann %d after duplicate event, want 1150", got)
 	}
 
-	var status string
+	var status, scheme string
 	var crash int64
-	if err := db.QueryRow(ctx, `SELECT status, crash FROM rounds WHERE game='g' AND round=1`).Scan(&status, &crash); err != nil {
+	var seeds []fair.ClientSeed
+	err := db.QueryRow(ctx, `SELECT status, crash, scheme, client_seeds FROM rounds WHERE game='g' AND round=1`).Scan(&status, &crash, &scheme, &seeds)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if status != "ended" || crash != 300 {
-		t.Errorf("round 1: %s at %d", status, crash)
+	if status != "ended" || crash != 300 || scheme != fair.SchemeClientSeeds || len(seeds) != 2 || seeds[1] != (fair.ClientSeed{Player: "ben", Seed: "s2"}) {
+		t.Errorf("round 1: %s at %d, scheme %q, seeds %v", status, crash, scheme, seeds)
 	}
 	checkBooks(t, db)
 }

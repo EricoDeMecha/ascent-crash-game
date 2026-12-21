@@ -12,6 +12,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -150,4 +151,82 @@ func TheoryAtLeast(x100 uint64, edgeBP uint32) float64 {
 		return 1
 	}
 	return (1 - float64(edgeBP)/10000) * 100 / float64(x100)
+}
+
+// ---------------------------------------------------------------- client seeds
+
+// Fairness schemes: how a round's crash point comes from its seed.
+const (
+	// SchemeSalted is HMAC-SHA256(seed, salt): every crash point is fixed
+	// before round 1 by the chain and the public salt.
+	SchemeSalted = "salted"
+	// SchemeClientSeeds is Spribe's scheme: SHA-512 of the round's seed and
+	// the seeds of the first ClientSeedCount players to bet, so the outcome
+	// is unknown, to the house too, until those bets are in.
+	SchemeClientSeeds = "client_seeds"
+)
+
+// ClientSeedCount is how many players' seeds a round takes: the first three
+// to bet.
+const ClientSeedCount = 3
+
+// ClientSeed is one player's contribution to a round.
+type ClientSeed struct {
+	Player string `json:"player"`
+	Seed   string `json:"seed"`
+}
+
+// ValidClientSeed reports whether s may be a client seed: 1–64 letters and
+// digits. Seeds are concatenated without separators, as Spribe does, so
+// they are kept to characters with no special meaning.
+func ValidClientSeed(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+// CombinedHash is SHA-512 of the server seed and the client seeds, joined
+// as text with nothing between them, in lowercase hex. The server seed is
+// the round's chain seed as hex.
+func CombinedHash(server string, clients []ClientSeed) string {
+	h := sha512.New()
+	h.Write([]byte(server))
+	for _, c := range clients {
+		h.Write([]byte(c.Seed))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// CrashFromHash takes the first 13 hex digits (52 bits) of a combined hash
+// as a uniform integer and maps it to a crash point, as CrashPoint does.
+func CrashFromHash(combined string, edgeBP uint32) uint64 {
+	var h uint64
+	for _, c := range []byte(combined[:13]) {
+		h = h<<4 | uint64(hexDigit(c))
+	}
+	return CrashFromUniform(h, edgeBP)
+}
+
+func hexDigit(c byte) byte {
+	switch {
+	case '0' <= c && c <= '9':
+		return c - '0'
+	case 'a' <= c && c <= 'f':
+		return c - 'a' + 10
+	case 'A' <= c && c <= 'F':
+		return c - 'A' + 10
+	}
+	panic("fair: not a hex digit")
+}
+
+// ClientSeedsCrash is a client-seeded round's crash point: CombinedHash of
+// its chain seed and the client seeds, through CrashFromHash.
+func ClientSeedsCrash(seed Seed, clients []ClientSeed, edgeBP uint32) uint64 {
+	return CrashFromHash(CombinedHash(seed.String(), clients), edgeBP)
 }

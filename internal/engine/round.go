@@ -33,6 +33,11 @@ type Round struct {
 	end   uint64        // where the round stops: min(crash, MaxMultiplier)
 	endAt time.Duration // time from start to end on the curve
 
+	// With cfg.ClientSeeds the crash point is unknown until betting closes:
+	// it comes from the seed and the first three bettors' client seeds.
+	clientSeeded bool
+	clientSeeds  []fair.ClientSeed
+
 	phase     Phase
 	aborted   bool
 	startedAt time.Time
@@ -47,23 +52,33 @@ type Round struct {
 	active        int64 // stakes still riding, while running
 }
 
-// NewRound creates round id from its chain seed, in the betting phase.
+// NewRound creates round id from its chain seed, in the betting phase. With
+// cfg.ClientSeeds its crash point is fixed only when betting closes (Start).
 func NewRound(id uint64, seed fair.Seed, cfg RoundConfig) *Round {
+	if cfg.ClientSeeds {
+		r := newRound(id, seed, 0, cfg)
+		r.clientSeeded = true
+		return r
+	}
 	return newRound(id, seed, fair.CrashPoint(seed, cfg.Salt, cfg.EdgeBP), cfg)
 }
 
 func newRound(id uint64, seed fair.Seed, crash uint64, cfg RoundConfig) *Round {
-	end := min(crash, cfg.MaxMultiplier)
-	return &Round{
+	r := &Round{
 		id:     id,
 		seed:   seed,
 		cfg:    cfg,
-		crash:  crash,
-		end:    end,
-		endAt:  cfg.Curve.TimeTo(end),
 		bets:   map[string]*Bet{},
 		byUser: map[string]*Bet{},
 	}
+	r.setCrash(crash)
+	return r
+}
+
+func (r *Round) setCrash(crash uint64) {
+	r.crash = crash
+	r.end = min(crash, r.cfg.MaxMultiplier)
+	r.endAt = r.cfg.Curve.TimeTo(r.end)
 }
 
 // ID is the round number.
@@ -132,6 +147,11 @@ func (r *Round) PlaceBet(req BetRequest, now time.Time) (Bet, []Event, error) {
 	r.bets[b.ID] = b
 	r.byUser[b.UserID] = b
 	r.order = append(r.order, b)
+	// The first bets to arrive with a seed make the crash point. A placed
+	// bet cannot be withdrawn, so its seed cannot be either.
+	if r.clientSeeded && req.ClientSeed != "" && len(r.clientSeeds) < fair.ClientSeedCount {
+		r.clientSeeds = append(r.clientSeeds, fair.ClientSeed{Player: req.UserID, Seed: req.ClientSeed})
+	}
 	r.wagered += b.Amount
 	return *b, []Event{BetPlaced{Round: r.id, At: now, Bet: *b}}, nil
 }
@@ -144,6 +164,9 @@ func (r *Round) Start(now time.Time) []Event {
 	}
 	r.phase = PhaseRunning
 	r.startedAt = now
+	if r.clientSeeded {
+		r.setCrash(fair.ClientSeedsCrash(r.seed, r.clientSeeds, r.cfg.EdgeBP))
+	}
 	r.active = r.wagered
 	r.queue = slices.Clone(r.order)
 	slices.SortStableFunc(r.queue, func(a, b *Bet) int { return cmp.Compare(a.LimitX100, b.LimitX100) })
@@ -193,14 +216,16 @@ func (r *Round) Advance(now time.Time) []Event {
 		}
 		r.phase = PhaseEnded
 		evs = append(evs, RoundEnded{
-			Round:     r.id,
-			At:        r.startedAt.Add(r.endAt),
-			CrashX100: r.crash,
-			EndX100:   r.end,
-			Seed:      r.seed,
-			Bets:      len(r.order),
-			Wagered:   r.wagered,
-			Paid:      r.paid,
+			Round:       r.id,
+			At:          r.startedAt.Add(r.endAt),
+			CrashX100:   r.crash,
+			EndX100:     r.end,
+			Seed:        r.seed,
+			Scheme:      r.cfg.Scheme(),
+			ClientSeeds: r.clientSeeds,
+			Bets:        len(r.order),
+			Wagered:     r.wagered,
+			Paid:        r.paid,
 		})
 	}
 	return evs

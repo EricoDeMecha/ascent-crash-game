@@ -47,8 +47,11 @@ with 600 bots to play against.
 
 ### Provably fair
 
-- [x] Crash points come from a reverse SHA-256 hash chain, committed before the first round
+- [x] Server seeds come from a reverse SHA-256 hash chain, committed before the first round
 - [x] Each round's seed hash is published before betting opens, and the seed is revealed when the round ends
+- [x] Players' client seeds: the crash point is SHA-512 of the server seed and the first three
+      bettors' seeds, as in Spribe's games, so nobody knows it until those bets are in.
+      The older salted scheme remains a setting.
 - [x] Verification in the browser with WebCrypto: it checks the chain link, the published
       hash and the crash point, without trusting the server
 - [x] The chain secret is held by one process, the keeper, and stored only sealed by Vault
@@ -236,7 +239,8 @@ No floating point touches a balance.
 
 | Rule | Behaviour |
 |---|---|
-| Crash point | `floor(100·(1−e)/(1−r))`, at least 1.00x, where `r` is taken from 52 bits of `HMAC-SHA256(seed, salt)`. This gives `P(crash ≥ x) = (1−e)/x`. |
+| Crash point | `floor(100·(1−e)/(1−r))`, at least 1.00x, where `r` is 52 bits divided by 2⁵². This gives `P(crash ≥ x) = (1−e)/x`. The 52 bits are the first 13 hex digits of `SHA-512(seed ‖ client seed 1 ‖ client seed 2 ‖ client seed 3)`, or with `fairness: salted`, the top bits of `HMAC-SHA256(seed, salt)`. |
+| Client seeds | Each browser makes its own and sends it with every bet. The first three bets of a round that carry one count, in the order the engine received them. They are fixed when betting closes, and so is the crash point. |
 | Return to players | Exactly `1 − e` for every cash-out target: 97% at the default 3% edge |
 | Auto cash-out at `T` | Wins if `T ≤ crash`, and pays exactly `T` |
 | Manual cash-out | Wins if the server receives it before the crash. It pays the curve's value at that moment, rounded down. |
@@ -248,15 +252,27 @@ No floating point touches a balance.
 
 **Verification.** Seeds form a chain where `sha256(seed[n]) = seed[n−1]`. Before a
 round takes bets, the server publishes the hash of its seed. When the round ends it
-reveals the seed. Anyone can then check three things: the seed hashes to the published
-value, it links to the previous round's seed, and with the public salt it produces
-exactly the announced crash point. The game page runs these checks for any round in the
-history.
+reveals the seed and the client seeds that counted, with their players' names masked.
+Anyone can then check three things: the seed hashes to the published value, it links to
+the previous round's seed, and with the client seeds it produces exactly the announced
+crash point. The game page runs these checks for any round in the history, and shows
+the combined hash, its first 13 hex digits and their decimal value, as Spribe's panel does.
+Each round records its scheme, so rounds played under the salted scheme still verify.
+
+**Trade-off.** With client seeds, nobody can know a round's outcome before its bets are
+in, not even with the keeper's secret. But the server decides which bets come first. If
+the house controls one of the first three bettors, such as a bot account, it can try
+seeds for that account until it gets the outcome it wants, because it knows its own
+server seed. The salted scheme leaves the house no such choice: every outcome is fixed
+before round 1. In this game the 600 bots are usually the first three bettors.
 
 ### Keeping the chain secret
 
-The chain's last link is the secret behind every crash point. Whoever has it can see every
-round's outcome in advance, and nobody could tell, because every round still verifies. So:
+The chain's last link is the secret behind every server seed. Under the salted scheme,
+whoever has it can see every round's outcome in advance. With client seeds they need the
+round's first three bets too, but anyone who can see bets arrive, such as an insider on
+the bus, learns the outcome before the round runs. Either way nobody could tell, because
+every round still verifies. So:
 
 - **One holder.** Only the keeper can open the secret. Engines, the ledger and the
   gateways never see it, and the keeper needs nothing but its database and its KMS.
@@ -292,7 +308,7 @@ setting fails at startup.
 
 | Section | Highlights |
 |---|---|
-| `game` | `house_edge` (3%), `betting_window` (5s), `curve_k`, `min_bet`, `max_bet`, `max_profit`, `max_round_loss`, `max_multiplier`, `starting_balance`, `salt` |
+| `game` | `house_edge` (3%), `betting_window` (5s), `curve_k`, `min_bet`, `max_bet`, `max_profit`, `max_round_loss`, `max_multiplier`, `starting_balance`, `fairness` (`client_seeds` or `salted`), `salt` |
 | `engine` | `lease_ttl` (6s): how long a game is down before a standby takes over |
 | `keeper` | `kms`: `local` (`local_key`, from `$CRASH_SEAL_KEY`) or `vault` (`vault.addr`, `vault.token` from `$VAULT_ADDR` and `$VAULT_TOKEN`, `vault.mount`, `vault.key`) |
 | `gateway` | `flush_interval`, `feed_size`, `send_buffer`, rate limits, `origins` |
@@ -311,11 +327,11 @@ Unix milliseconds.
 
 | Direction | Message |
 |---|---|
-| → | `{"type":"bet","id":"r42-a","amount":500,"auto_cashout":200}` (`auto_cashout` is optional) |
+| → | `{"type":"bet","id":"r42-a","amount":500,"auto_cashout":200,"client_seed":"f124500528e61b756426"}` (`auto_cashout` is optional; `client_seed` is 1–64 letters or digits) |
 | → | `{"type":"cashout","id":"c1","bet":"r42-a"}` |
 | → | `{"type":"time","t":<client ms>}` (clock sync) |
 | ← | `hello` / `state`: the full picture, including the rules, your bet and recent crashes |
-| ← | `round_opened` (`seed_hash`), `round_started` (`started_at`, `k`), `round_ended` (`crash`, `seed`), `round_aborted` |
+| ← | `round_opened` (`seed_hash`), `round_started` (`started_at`, `k`), `round_ended` (`crash`, `seed`, `scheme`, `client_seeds`), `round_aborted` |
 | ← | `bets` / `cashouts`: the round's `count` and `total`, plus the largest new entries |
 | ← | `bet_update`: your bet changed (placed, cashed out, lost or refunded) |
 | ← | `balance` (`balance`, `version`): keep the highest version |

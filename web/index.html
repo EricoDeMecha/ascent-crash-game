@@ -158,9 +158,15 @@
           <button class="close" id="fair-close" aria-label="Close">×</button>
         </div>
         <p class="muted">
-          Every round's crash point is fixed before any bet, by a chain of SHA-256 hashes published in advance. When a round ends
-          its seed is revealed: your browser checks it below, with no trust in the server.
+          Each round's server seed comes from a chain of SHA-256 hashes, and its hash is published before the round takes bets.
+          The crash point is SHA-512 of that seed and the client seeds of the first three players to bet, so nobody, the house
+          included, knows it until those bets are in. When a round ends its seeds are revealed: your browser checks them below,
+          with no trust in the server.
         </p>
+        <div class="kv my-seed">
+          <span>Your client seed</span>
+          <span class="seed-row"><code id="my-seed"></code><button type="button" class="ghost sm" id="seed-new">New seed</button></span>
+        </div>
         <div class="fair-rounds" id="fair-rounds"></div>
         <div class="fair-detail" id="fair-detail"></div>
       </dialog>

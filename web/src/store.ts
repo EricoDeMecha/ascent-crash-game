@@ -190,7 +190,7 @@ export class Game {
         this.end = m.end;
         this.aborted = false;
         if (!this.history.some((h) => h.round === m.round)) {
-          this.history.push({ round: m.round, crash: m.crash, seed: m.seed });
+          this.history.push({ round: m.round, crash: m.crash, seed: m.seed, scheme: m.scheme, client_seeds: m.client_seeds });
           if (this.history.length > HISTORY_KEEP) this.history.splice(0, this.history.length - HISTORY_KEEP);
         }
         const b = this.betNow();

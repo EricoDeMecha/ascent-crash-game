@@ -1,5 +1,5 @@
 import { avatarURL } from './avatar';
-import { crashPoint, sha256Hex } from './fair';
+import { clientSeed, combinedHash, crashFromHash, crashPoint, sha256Hex } from './fair';
 import { money, mult, parseDollars, parseMult, tier, usd, usdShort } from './format';
 import { tierColor } from './scene';
 import type { Game, RoundPlayer, Section } from './store';
@@ -228,6 +228,9 @@ export class UI {
     $('fair-link').onclick = () => open();
     $('history-more').onclick = () => open();
     $('fair-close').onclick = () => fair.close();
+    $('seed-new').onclick = () => {
+      $('my-seed').textContent = clientSeed(true);
+    };
     fair.addEventListener('click', (ev) => {
       if (ev.target === fair) fair.close();
     });
@@ -257,6 +260,7 @@ export class UI {
       .slice(0, 40)
       .map((h) => `<button class="hpill t-${tier(h.crash)} ${h.round === sel ? 'sel' : ''}" data-round="${h.round}">${mult(h.crash)}</button>`)
       .join('');
+    $('my-seed').textContent = clientSeed();
     const detail = $('fair-detail');
     const h = g.history.find((x) => x.round === sel);
     if (!h) {
@@ -268,13 +272,34 @@ export class UI {
     const prev = g.history.find((x) => x.round === h.round - 1);
     const next = g.history.find((x) => x.round === h.round + 1);
     const published = g.published.get(h.round);
-    detail.innerHTML = `
+    const seeded = h.scheme === 'client_seeds';
+    const clients = h.client_seeds ?? [];
+
+    const head = `
       <div class="kv"><span>Round</span><span><b>#${h.round}</b> · crashed at <b class="t-${tier(h.crash)}">${mult(h.crash)}</b></span></div>
-      <div class="kv"><span>Seed (revealed)</span><code>${h.seed}</code></div>
-      <div class="kv"><span>SHA-256(seed)</span><span><code id="f-hash">…</code><br><span id="f-chain" class="check"></span></span></div>
+      <div class="kv"><span>${seeded ? 'Server seed' : 'Seed'}</span><span><code>${h.seed}</code><br><small class="muted">From the hash chain, revealed when the round ended</small></span></div>
+      <div class="kv"><span>SHA-256(seed)</span><span><code id="f-hash">…</code><br><span id="f-chain" class="check"></span></span></div>`;
+    const salted = `
       <div class="kv"><span>Public salt</span><code>${esc(salt || '(not published)')}</code></div>
       <div class="kv"><span>Crash point</span><span>HMAC-SHA256(seed, salt), ${edge / 100}% edge → <b id="f-crash">…</b> <span id="f-crash-ok" class="check"></span></span></div>`;
-    const [hash, crash] = await Promise.all([sha256Hex(h.seed), salt ? crashPoint(h.seed, salt, edge) : Promise.resolve(0)]);
+    const seedRows = clients.length
+      ? clients.map((c, i) => `<div><span class="muted">Player N${i + 1}</span><b>${esc(c.player)}</b><code>${esc(c.seed)}</code></div>`).join('')
+      : `<div class="muted">Nobody bet, so the server seed alone made the result.</div>`;
+    const withSeeds = `
+      <div class="kv"><span>Client seeds</span><span class="seeds">${seedRows}<small class="muted">Made in the browsers of the first ${clients.length === 1 ? 'player' : 'players'} to bet</small></span></div>
+      <div class="kv"><span>Combined SHA-512</span><span><code id="f-combined">…</code><br><small class="muted">SHA-512 of the server seed and the client seeds, joined as text</small></span></div>
+      <div class="kv"><span>Result</span><span class="triple">
+        <span><small>Hex (13 digits)</small><code id="f-hex">…</code></span>
+        <span><small>Decimal</small><code id="f-dec">…</code></span>
+        <span><small>${edge / 100}% edge</small><b id="f-crash">…</b> <span id="f-crash-ok" class="check"></span></span>
+      </span></div>`;
+    detail.innerHTML = head + (seeded ? withSeeds : salted);
+
+    const combined = seeded ? await combinedHash(h.seed, clients.map((c) => c.seed)) : '';
+    const [hash, crash] = await Promise.all([
+      sha256Hex(h.seed),
+      seeded ? Promise.resolve(crashFromHash(combined, edge)) : salt ? crashPoint(h.seed, salt, edge) : Promise.resolve(0),
+    ]);
     if (!detail.isConnected || $('f-hash') === null) return;
     $('f-hash').textContent = hash;
     const chain = $('f-chain');
@@ -296,9 +321,14 @@ export class UI {
       const ok = (await sha256Hex(next.seed)) === h.seed;
       line(ok, ok ? `and is itself SHA-256 of round #${next.round}'s seed` : `is not SHA-256 of round #${next.round}'s seed`);
     }
+    if (seeded) {
+      $('f-combined').textContent = combined;
+      $('f-hex').textContent = combined.slice(0, 13);
+      $('f-dec').textContent = BigInt('0x' + combined.slice(0, 13)).toString();
+    }
     const c = $('f-crash');
     const cok = $('f-crash-ok');
-    if (salt) {
+    if (seeded || salt) {
       c.textContent = mult(crash);
       cok.className = 'check ' + (crash === h.crash ? 'ok' : 'bad');
       cok.textContent = crash === h.crash ? '✓ matches' : `✗ server said ${mult(h.crash)}`;

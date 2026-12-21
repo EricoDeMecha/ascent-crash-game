@@ -53,9 +53,15 @@ type RoundEnded struct {
 	CrashX100 uint64    `json:"crash"`
 	EndX100   uint64    `json:"end"`
 	Seed      fair.Seed `json:"seed"`
-	Bets      int       `json:"bets"`
-	Wagered   int64     `json:"wagered"`
-	Paid      int64     `json:"paid"`
+	// Scheme is how the crash point was made; empty in events from before
+	// schemes existed, which were all fair.SchemeSalted.
+	Scheme string `json:"scheme,omitempty"`
+	// ClientSeeds are the seeds that made a client-seeded round's crash
+	// point, in bet order: up to three, none if nobody bet.
+	ClientSeeds []fair.ClientSeed `json:"client_seeds,omitempty"`
+	Bets        int               `json:"bets"`
+	Wagered     int64             `json:"wagered"`
+	Paid        int64             `json:"paid"`
 }
 
 // RoundAborted means the round was stopped during betting and every bet was

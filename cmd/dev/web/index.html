@@ -9,9 +9,9 @@
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='1' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%232de2e6'/%3E%3Cstop offset='1' stop-color='%23ff3ea5'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='9' fill='%230e1128'/%3E%3Cpath d='M6 25 C14 24 20 18 26 7' stroke='url(%23g)' stroke-width='3.4' fill='none' stroke-linecap='round'/%3E%3Ccircle cx='26' cy='7' r='3.2' fill='%23fff'/%3E%3C/svg%3E"
     />
-    <script type="module" crossorigin src="/assets/main-DCxjJ-Yc.js"></script>
-    <link rel="modulepreload" crossorigin href="/assets/style-CEW77E0Y.js">
-    <link rel="stylesheet" crossorigin href="/assets/style-ZxpvNjsp.css">
+    <script type="module" crossorigin src="/assets/main-Cc1Fbr-X.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/style-WGUyKlg4.js">
+    <link rel="stylesheet" crossorigin href="/assets/style-8OoNcA_W.css">
   </head>
   <body>
     <div id="app">
@@ -161,9 +161,15 @@
           <button class="close" id="fair-close" aria-label="Close">×</button>
         </div>
         <p class="muted">
-          Every round's crash point is fixed before any bet, by a chain of SHA-256 hashes published in advance. When a round ends
-          its seed is revealed: your browser checks it below, with no trust in the server.
+          Each round's server seed comes from a chain of SHA-256 hashes, and its hash is published before the round takes bets.
+          The crash point is SHA-512 of that seed and the client seeds of the first three players to bet, so nobody, the house
+          included, knows it until those bets are in. When a round ends its seeds are revealed: your browser checks them below,
+          with no trust in the server.
         </p>
+        <div class="kv my-seed">
+          <span>Your client seed</span>
+          <span class="seed-row"><code id="my-seed"></code><button type="button" class="ghost sm" id="seed-new">New seed</button></span>
+        </div>
         <div class="fair-rounds" id="fair-rounds"></div>
         <div class="fair-detail" id="fair-detail"></div>
       </dialog>

@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
 	"crashgame/internal/bus"
 	"crashgame/internal/engine"
+	"crashgame/internal/fair"
 )
 
 // Client protocol: JSON text frames. Multipliers are hundredths (250 = 2.50x)
@@ -14,7 +16,7 @@ import (
 //
 // Client → server:
 //
-//	{"type":"bet","id":"r42-a","amount":500,"auto_cashout":200}
+//	{"type":"bet","id":"r42-a","amount":500,"auto_cashout":200,"client_seed":"f12450…"}
 //	{"type":"cashout","id":"c1","bet":"r42-a"}
 //	{"type":"time","t":<client ms>}
 //
@@ -31,6 +33,7 @@ type inMsg struct {
 	Amount      int64  `json:"amount"`
 	AutoCashout uint64 `json:"auto_cashout"`
 	Bet         string `json:"bet"`
+	ClientSeed  string `json:"client_seed"`
 	T           int64  `json:"t"`
 }
 
@@ -65,10 +68,30 @@ func toClientBet(b engine.Bet) *clientBet {
 func engineBetID(user, id string) string { return user + "/" + id }
 func clientBetID(b engine.Bet) string    { return strings.TrimPrefix(b.ID, b.UserID+"/") }
 
+// roundResult is a finished round with what a player needs to verify it.
 type roundResult struct {
-	Round uint64 `json:"round"`
-	Crash uint64 `json:"crash"`
-	Seed  string `json:"seed"`
+	Round       uint64            `json:"round"`
+	Crash       uint64            `json:"crash"`
+	Seed        string            `json:"seed"`
+	Scheme      string            `json:"scheme"`
+	ClientSeeds []fair.ClientSeed `json:"client_seeds,omitempty"` // players masked
+}
+
+func toRoundResult(e engine.RoundEnded) roundResult {
+	r := roundResult{Round: e.Round, Crash: e.CrashX100, Seed: e.Seed.String(), Scheme: cmp.Or(e.Scheme, fair.SchemeSalted)}
+	for _, c := range e.ClientSeeds {
+		r.ClientSeeds = append(r.ClientSeeds, fair.ClientSeed{Player: maskPlayer(c.Player), Seed: c.Seed})
+	}
+	return r
+}
+
+// maskPlayer shows a player's first and last characters only, as "a***z".
+func maskPlayer(name string) string {
+	r := []rune(name)
+	if len(r) < 2 {
+		return string(r) + "***"
+	}
+	return string(r[0]) + "***" + string(r[len(r)-1])
 }
 
 // stateMsg is a full picture of the game: "hello" on connect, "state" after
@@ -109,11 +132,9 @@ type roundStartedMsg struct {
 }
 
 type roundEndedMsg struct {
-	Type  string `json:"type"`
-	Round uint64 `json:"round"`
-	Crash uint64 `json:"crash"`
-	End   uint64 `json:"end"` // below crash only if the max multiplier stopped the round
-	Seed  string `json:"seed"`
+	Type string `json:"type"`
+	roundResult
+	End uint64 `json:"end"` // below crash only if the max multiplier stopped the round
 }
 
 type roundAbortedMsg struct {

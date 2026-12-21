@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	cryptorand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -90,6 +92,11 @@ func botName(n int) string {
 func runBot(ctx context.Context, url string, n int, log *slog.Logger) {
 	name := botName(n)
 	rng := rand.New(rand.NewPCG(uint64(n), uint64(time.Now().UnixNano())))
+	// Like a browser, each bot makes its own client seed: 20 hex digits
+	// from the OS's randomness, which the house cannot predict either.
+	seed := make([]byte, 10)
+	_, _ = cryptorand.Read(seed)
+	clientSeed := hex.EncodeToString(seed)
 	st := pickStyle(rng)
 	// Stagger the first connection so hundreds of bots do not arrive at once.
 	select {
@@ -98,7 +105,7 @@ func runBot(ctx context.Context, url string, n int, log *slog.Logger) {
 		return
 	}
 	for ctx.Err() == nil {
-		if err := playSession(ctx, url+"?user="+name, st, rng); err != nil && ctx.Err() == nil {
+		if err := playSession(ctx, url+"?user="+name, st, rng, clientSeed); err != nil && ctx.Err() == nil {
 			log.Debug("bot disconnected", "bot", name, "err", err)
 		}
 		select {
@@ -121,7 +128,7 @@ type botMsg struct {
 	Version     int64   `json:"version"`
 }
 
-func playSession(ctx context.Context, url string, st style, rng *rand.Rand) error {
+func playSession(ctx context.Context, url string, st style, rng *rand.Rand, clientSeed string) error {
 	conn, _, err := websocket.Dial(ctx, url, nil)
 	if err != nil {
 		return err
@@ -167,7 +174,7 @@ func playSession(ctx context.Context, url string, st style, rng *rand.Rand) erro
 		target = max(101, st.target(rng))
 		manual = rng.Float64() < st.manual
 		betID = fmt.Sprintf("r%d", round)
-		req := map[string]any{"type": "bet", "id": betID, "amount": amount}
+		req := map[string]any{"type": "bet", "id": betID, "amount": amount, "client_seed": clientSeed}
 		if !manual {
 			req["auto_cashout"] = target
 		}

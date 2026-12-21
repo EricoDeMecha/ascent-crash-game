@@ -28,6 +28,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"crashgame/internal/engine"
+	"crashgame/internal/fair"
 	"crashgame/internal/gateway"
 	"crashgame/internal/keeper"
 	"crashgame/internal/lease"
@@ -73,8 +74,13 @@ type Database struct {
 // Game holds a game's public rules. Changing them changes the published
 // odds or limits, so treat edits as a release.
 type Game struct {
-	Name          string        `yaml:"name"`
-	Salt          string        `yaml:"salt"` // public; committed before launch
+	Name string `yaml:"name"`
+	Salt string `yaml:"salt"` // public; committed before launch
+	// Fairness is how crash points are made: "client_seeds" (Spribe's
+	// scheme: the round's seed with the first three bettors' seeds) or
+	// "salted" (the round's seed with the salt, fixed before round 1).
+	// Each round records its scheme, so switching keeps history verifiable.
+	Fairness      string        `yaml:"fairness"`
 	ChainLength   int           `yaml:"chain_length"`
 	BettingWindow time.Duration `yaml:"betting_window"`
 	HouseEdge     Percent       `yaml:"house_edge"`
@@ -180,6 +186,7 @@ func Default() Config {
 		Database: Database{URL: os.Getenv("CRASH_DATABASE_URL")},
 		Game: Game{
 			Name:          "main",
+			Fairness:      fair.SchemeClientSeeds,
 			ChainLength:   1_000_000,
 			BettingWindow: 5 * time.Second,
 			HouseEdge:     Percent(r.EdgeBP),
@@ -339,6 +346,9 @@ func (c Config) Validate() error {
 	if c.Game.Name == "" {
 		bad("game.name is required")
 	}
+	if c.Game.Fairness != fair.SchemeClientSeeds && c.Game.Fairness != fair.SchemeSalted {
+		bad("game.fairness must be %s or %s", fair.SchemeClientSeeds, fair.SchemeSalted)
+	}
 	if c.Game.ChainLength < 1 {
 		bad("game.chain_length must be positive")
 	}
@@ -382,6 +392,7 @@ func (g Game) Round() (engine.RoundConfig, error) {
 	r := engine.RoundConfig{
 		EdgeBP:        uint32(g.HouseEdge),
 		Salt:          []byte(g.Salt),
+		ClientSeeds:   g.Fairness == fair.SchemeClientSeeds,
 		Curve:         engine.Curve{K: g.CurveK},
 		MaxMultiplier: uint64(g.MaxMultiplier),
 		MinBet:        int64(g.MinBet),

@@ -1372,6 +1372,48 @@ button {
   color: #c9cdea;
 }
 
+.seeds {
+  display: grid;
+  gap: 6px;
+}
+
+.seeds > div {
+  display: grid;
+  grid-template-columns: 72px 80px 1fr;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.triple {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.triple small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 2px;
+}
+
+.my-seed {
+  margin-bottom: 14px;
+}
+
+.seed-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ghost.sm {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
 .check {
   display: inline-flex;
   align-items: center;

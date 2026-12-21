@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -311,5 +312,64 @@ func TestRoundLossNeverExceedsTheCap(t *testing.T) {
 				t.Fatalf("round %d: loss %d over the cap %d", i, loss, cfg.MaxRoundLoss)
 			}
 		}
+	}
+}
+
+// endOf plays a started round to its end and returns the RoundEnded event.
+func endOf(t *testing.T, r *Round, evs []Event, start time.Time) RoundEnded {
+	t.Helper()
+	evs = append(evs, r.Advance(start.Add(time.Hour))...)
+	for _, ev := range evs {
+		if e, ok := ev.(RoundEnded); ok {
+			return e
+		}
+	}
+	t.Fatal("the round did not end")
+	return RoundEnded{}
+}
+
+func TestClientSeededRound(t *testing.T) {
+	cfg := fastConfig()
+	cfg.ClientSeeds = true
+	seed := fair.Seed{9, 9}
+	start := time.Unix(1_700_000_000, 0)
+	r := NewRound(1, seed, cfg)
+	for _, b := range []struct{ user, seed string }{
+		{"a", "s1"}, {"b", ""}, {"c", "s3"}, {"d", "s4"}, {"e", "s5"},
+	} {
+		if _, _, err := r.PlaceBet(BetRequest{ID: b.user, UserID: b.user, Amount: 100, ClientSeed: b.seed}, start); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := r.PlaceBet(BetRequest{ID: "x", UserID: "x", Amount: 100, ClientSeed: "not a seed"}, start); !errors.Is(err, ErrInvalidBet) {
+		t.Errorf("a malformed client seed: %v, want ErrInvalidBet", err)
+	}
+	// A retry of an accepted bet changes nothing, whatever seed it carries.
+	if _, evs, err := r.PlaceBet(BetRequest{ID: "e", UserID: "e", Amount: 100, ClientSeed: "other"}, start); err != nil || evs != nil {
+		t.Errorf("retry: %v %v", evs, err)
+	}
+
+	end := endOf(t, r, r.Start(start), start)
+	want := []fair.ClientSeed{{Player: "a", Seed: "s1"}, {Player: "c", Seed: "s3"}, {Player: "d", Seed: "s4"}}
+	if !slices.Equal(end.ClientSeeds, want) || end.Scheme != fair.SchemeClientSeeds {
+		t.Errorf("seeds %v, scheme %q", end.ClientSeeds, end.Scheme)
+	}
+	if crash := fair.ClientSeedsCrash(seed, want, cfg.EdgeBP); end.CrashX100 != crash {
+		t.Errorf("crash %d, want %d from the server seed and the first three client seeds", end.CrashX100, crash)
+	}
+
+	// Nobody bets: the server seed alone makes the crash point.
+	empty := NewRound(2, seed, cfg)
+	e := endOf(t, empty, empty.Start(start), start)
+	if e.ClientSeeds != nil || e.CrashX100 != fair.ClientSeedsCrash(seed, nil, cfg.EdgeBP) {
+		t.Errorf("empty round: %+v", e)
+	}
+
+	// The salted scheme is unchanged.
+	cfg.ClientSeeds = false
+	salted := NewRound(3, seed, cfg)
+	s := endOf(t, salted, salted.Start(start), start)
+	if s.Scheme != fair.SchemeSalted || s.CrashX100 != fair.CrashPoint(seed, cfg.Salt, cfg.EdgeBP) {
+		t.Errorf("salted round: %+v", s)
 	}
 }

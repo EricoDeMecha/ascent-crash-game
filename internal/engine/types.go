@@ -118,6 +118,10 @@ type BetRequest struct {
 	UserID      string `json:"user"`
 	Amount      int64  `json:"amount"`                 // minor units
 	AutoCashout uint64 `json:"auto_cashout,omitempty"` // hundredths; 0 means cash out by hand
+	// ClientSeed is the player's seed (fair.ValidClientSeed). With
+	// RoundConfig.ClientSeeds, the first three bets that carry one make the
+	// round's crash point.
+	ClientSeed string `json:"client_seed,omitempty"`
 }
 
 // Bet is a bet's full state. Values handed out are copies.
@@ -158,8 +162,13 @@ var (
 // RoundConfig holds the rules of every round. Changing it changes the game's
 // published odds, so treat it as versioned, public configuration.
 type RoundConfig struct {
-	EdgeBP        uint32 // house edge in basis points; 100 = 1%
-	Salt          []byte // public salt committed before the chain is used
+	EdgeBP uint32 // house edge in basis points; 100 = 1%
+	Salt   []byte // public salt committed before the chain is used
+	// ClientSeeds selects Spribe's scheme (fair.SchemeClientSeeds): the crash
+	// point is SHA-512 of the round's seed and the first three bettors'
+	// client seeds, fixed when betting closes. Otherwise it is
+	// HMAC-SHA256(seed, Salt), fixed before round 1 (fair.SchemeSalted).
+	ClientSeeds   bool
 	Curve         Curve
 	MaxMultiplier uint64 // hundredths; the round stops here and pays everyone still in
 	MinBet        int64
@@ -182,11 +191,23 @@ type Limits struct {
 	EdgeBP        uint32 `json:"edge_bp"`
 	// Salt is the public salt, so players can recompute crash points.
 	Salt string `json:"salt"`
+	// Scheme is how crash points are made: fair.SchemeSalted or
+	// fair.SchemeClientSeeds.
+	Scheme string `json:"scheme"`
 }
 
 // Limits returns the rules clients see.
 func (c RoundConfig) Limits() Limits {
-	return Limits{MinBet: c.MinBet, MaxBet: c.MaxBet, MaxMultiplier: c.MaxMultiplier, MaxProfit: c.MaxProfit, EdgeBP: c.EdgeBP, Salt: string(c.Salt)}
+	return Limits{MinBet: c.MinBet, MaxBet: c.MaxBet, MaxMultiplier: c.MaxMultiplier, MaxProfit: c.MaxProfit,
+		EdgeBP: c.EdgeBP, Salt: string(c.Salt), Scheme: c.Scheme()}
+}
+
+// Scheme names how this config makes crash points.
+func (c RoundConfig) Scheme() string {
+	if c.ClientSeeds {
+		return fair.SchemeClientSeeds
+	}
+	return fair.SchemeSalted
 }
 
 // DefaultRoundConfig is a 3% edge (players get back 97% on average), 2x at ~11.5s, 1,000,000x cap, bets of
@@ -240,6 +261,8 @@ func (c RoundConfig) checkBet(req BetRequest) error {
 	case req.AutoCashout != 0 && (req.AutoCashout < MinCashout || req.AutoCashout > c.MaxMultiplier):
 		return fmt.Errorf("%w: auto cash-out %s outside [%s, %s]", ErrInvalidBet,
 			FormatX(req.AutoCashout), FormatX(MinCashout), FormatX(c.MaxMultiplier))
+	case req.ClientSeed != "" && !fair.ValidClientSeed(req.ClientSeed):
+		return fmt.Errorf("%w: client seed must be 1–64 letters or digits", ErrInvalidBet)
 	}
 	return nil
 }

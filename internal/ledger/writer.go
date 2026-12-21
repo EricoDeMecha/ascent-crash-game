@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 
 	"crashgame/internal/bus"
 	"crashgame/internal/engine"
+	"crashgame/internal/fair"
 	"crashgame/internal/wallet"
 )
 
@@ -363,13 +365,15 @@ func (w *Writer) queue(b *pgx.Batch, game string, ev engine.Event, note func(use
 
 	case engine.RoundEnded:
 		b.Queue(`
-			INSERT INTO rounds (game, round, status, ended_at, crash, seed, bets, wagered, paid)
-			VALUES ($1, $2, 'ended', $3, $4, $5, $6, $7, $8)
+			INSERT INTO rounds (game, round, status, ended_at, crash, seed, bets, wagered, paid, scheme, client_seeds)
+			VALUES ($1, $2, 'ended', $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (game, round) DO UPDATE SET
 				status = 'ended', ended_at = EXCLUDED.ended_at, crash = EXCLUDED.crash, seed = EXCLUDED.seed,
-				bets = EXCLUDED.bets, wagered = EXCLUDED.wagered, paid = EXCLUDED.paid
+				bets = EXCLUDED.bets, wagered = EXCLUDED.wagered, paid = EXCLUDED.paid,
+				scheme = EXCLUDED.scheme, client_seeds = EXCLUDED.client_seeds
 			WHERE rounds.status <> 'void'`, // a replaced engine finishing a round its successor voided
-			game, int64(e.Round), e.At, int64(e.CrashX100), e.Seed.String(), e.Bets, e.Wagered, e.Paid)
+			game, int64(e.Round), e.At, int64(e.CrashX100), e.Seed.String(), e.Bets, e.Wagered, e.Paid,
+			cmp.Or(e.Scheme, fair.SchemeSalted), clientSeedsJSON(e.ClientSeeds))
 
 	case engine.RoundAborted:
 		// The engine refunded these already; the same keys make this a no-op
@@ -392,4 +396,14 @@ func gameOf(subject string) (string, bool) {
 		return "", false
 	}
 	return strings.CutSuffix(rest, ".events")
+}
+
+// clientSeedsJSON is a round's client seeds for the rounds table: NULL for a
+// salted round or one nobody bet in.
+func clientSeedsJSON(seeds []fair.ClientSeed) []byte {
+	if len(seeds) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(seeds)
+	return b
 }

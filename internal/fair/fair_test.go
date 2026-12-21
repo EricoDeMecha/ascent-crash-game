@@ -109,3 +109,33 @@ func TestCrashDistribution(t *testing.T) {
 		}
 	}
 }
+
+// TestSpribeRound reproduces a real round of Spribe's Aviator (round
+// 3406464, 2.93x), from the details its provably fair panel shows.
+func TestSpribeRound(t *testing.T) {
+	clients := []ClientSeed{
+		{Player: "2***9", Seed: "f124500528e61b756426"},
+		{Player: "p***8", Seed: "3089a4b73ce120eb254e"},
+		{Player: "2***0", Seed: "ecbe124d5487ce5ae123"},
+	}
+	h := CombinedHash("XYVjV01qumv2rDH8dUHfNzSjjsh0DpdvpwCeby7Z", clients)
+	if want := "ab8446419f1d15e0e508d3cbc49ab0f53483a16f679a0522d77489d9bcba1eb245032b9ba3e6f8a8"; h[:len(want)] != want {
+		t.Fatalf("combined hash %s", h)
+	}
+	if got := CrashFromHash(h, 300); got != 293 {
+		t.Errorf("crash %d, want 293 (2.93x at a 3%% edge)", got)
+	}
+}
+
+func TestValidClientSeed(t *testing.T) {
+	for s, ok := range map[string]bool{
+		"f124500528e61b756426": true, "a": true, "AZaz09": true,
+		"": false, "has space": false, "a-b": false, "ünï": false,
+		"0123456789012345678901234567890123456789012345678901234567890123":  true,
+		"01234567890123456789012345678901234567890123456789012345678901234": false,
+	} {
+		if ValidClientSeed(s) != ok {
+			t.Errorf("%q: want %v", s, ok)
+		}
+	}
+}

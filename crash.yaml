@@ -24,6 +24,8 @@ database:
 game:
   name: main
   salt: dev-salt               # public salt committed before launch; engined requires a real one
+  fairness: client_seeds       # client_seeds: SHA-512 of the round's seed and the first 3 bettors' seeds (Spribe);
+                               # salted: HMAC of the round's seed with the salt, fixed before round 1
   chain_length: 1000000        # rounds in the hash chain, used when the game is first created
   betting_window: 5s
   house_edge: 3.00%            # players get back 97% of their stakes on average

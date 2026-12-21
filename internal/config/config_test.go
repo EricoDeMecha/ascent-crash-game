@@ -74,6 +74,7 @@ func TestParseRejects(t *testing.T) {
 		"not a multiplier": "game:\n  max_multiplier: lots\n",
 		"unknown kms":      "keeper:\n  kms: hsm\n",
 		"short local key":  "keeper:\n  local_key: abcd\n",
+		"unknown fairness": "game:\n  fairness: dice\n",
 	} {
 		if _, err := Parse([]byte(doc)); err == nil {
 			t.Errorf("%s: accepted", name)
