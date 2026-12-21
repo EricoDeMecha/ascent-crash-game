@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"crashgame/internal/engine"
 	"crashgame/internal/fair"
 	"crashgame/internal/gateway"
+	"crashgame/internal/keeper"
 	"crashgame/internal/ledger"
 )
 
@@ -91,6 +93,24 @@ func seedGame(t *testing.T, db *pgxpool.Pool) (*fair.Chain, uint64) {
 	}
 	t.Fatal("no suitable chain")
 	return nil, 0
+}
+
+// startKeeper runs the game's keeper. seedGame's row keeps the secret in
+// plain text, as games did before the keeper, so the keeper seals it first.
+func startKeeper(t *testing.T, ctx context.Context, nc *nats.Conn, db *pgxpool.Pool) {
+	t.Helper()
+	sealer, err := keeper.NewLocalSealer([]byte(strings.Repeat("k", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		err := app.RunKeeper(ctx, nc, keeper.Options{
+			Game: "main", Salt: string(fastConfig().Salt), ChainLength: 100, DB: db, Sealer: sealer, Logger: quiet,
+		})
+		if err != nil {
+			t.Errorf("keeper: %v", err)
+		}
+	}()
 }
 
 type client struct {
@@ -234,6 +254,7 @@ func TestLedgerEndToEnd(t *testing.T) {
 		ledgerDone <- app.RunLedger(ctx, connect("ledger"), db, app.LedgerOptions{Grant: 10_000, Logger: quiet})
 	}()
 
+	startKeeper(t, ctx, connect("keeper"), db)
 	engineOpts := app.EngineOptions{
 		Game: "main", Round: fastConfig(), BettingWindow: 500 * time.Millisecond, ChainLength: 100,
 		Grant: 10_000, DB: db, Logger: quiet,
@@ -382,6 +403,22 @@ func TestLedgerEndToEnd(t *testing.T) {
 	}
 	if err := ledger.CheckInvariants(context.Background(), db); err != nil {
 		t.Error(err)
+	}
+
+	// The keeper sealed the plain-text secret, and handed out one seed per
+	// round the engines opened: never one ahead.
+	var plain, sealed *string
+	_ = db.QueryRow(context.Background(), `SELECT chain_secret, chain_sealed FROM games WHERE game = 'main'`).Scan(&plain, &sealed)
+	if plain != nil || sealed == nil || !strings.HasPrefix(*sealed, "local:v1:") {
+		t.Errorf("chain secret: plain %v, sealed %v", plain, sealed)
+	}
+	var releases, opened, ahead int
+	_ = db.QueryRow(context.Background(), `SELECT count(*) FROM seed_releases WHERE game = 'main'`).Scan(&releases)
+	_ = db.QueryRow(context.Background(), `SELECT count(*) FROM rounds WHERE game = 'main'`).Scan(&opened)
+	_ = db.QueryRow(context.Background(), `SELECT count(*) FROM seed_releases s WHERE NOT EXISTS
+		(SELECT 1 FROM rounds r WHERE r.game = s.game AND r.round = s.round)`).Scan(&ahead)
+	if releases == 0 || releases > opened || ahead != 0 {
+		t.Errorf("%d seeds released for %d rounds opened, %d for rounds never opened", releases, opened, ahead)
 	}
 }
 

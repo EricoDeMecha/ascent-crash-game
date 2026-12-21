@@ -1,6 +1,6 @@
 # Ascent: build, start and stop the game and its infrastructure.
 #
-#   make up        Postgres + NATS, then the game with 600 bots in the background
+#   make up        Postgres, NATS and Vault, then the game with 600 bots in the background
 #   make down      stop the game, then the infrastructure (data is kept)
 #   make help      every target
 #
@@ -27,6 +27,12 @@ NATS_URL ?= nats://127.0.0.1:4222
 ADDR     ?= 127.0.0.1:8080
 BOTS     ?= 600
 ARGS     ?=
+# What seals the hash-chain secret for `make up` and `make play`: local (a key
+# cmd/dev keeps in ~/.cache/crashgame) or vault (the compose Vault).
+# `make stack-up` always uses Vault.
+KMS      ?= local
+export VAULT_ADDR  ?= http://127.0.0.1:8200
+export VAULT_TOKEN ?= dev-keeper-token
 
 GO_SOURCES := $(shell find cmd internal -name '*.go' -o -name '*.sql') go.mod go.sum
 # The built client is committed and embedded in bin/dev, so building the Go
@@ -36,8 +42,9 @@ WEB_BUILT  := $(shell find cmd/dev/web -type f)
 ## ------------------------------------------------------------------ everyday
 
 .PHONY: up
-up: infra-up build ## Start Postgres + NATS, then the game with bots, in the background
-	$(call launch,game,$(BIN)/dev -db '$(GAME_DB)' -addr $(ADDR) -nats-port -1 -bots $(BOTS) $(ARGS))
+up: infra-up build ## Start Postgres, NATS and Vault, then the game with bots, in the background
+	@if [ "$(KMS)" = vault ]; then $(call wait_vault); fi
+	$(call launch,game,$(BIN)/dev -db '$(GAME_DB)' -kms $(KMS) -addr $(ADDR) -nats-port -1 -bots $(BOTS) $(ARGS))
 	@$(call wait_http,game)
 	@echo "Play at http://$(ADDR)   (logs: make logs, stop: make down)"
 	@$(MAKE) --no-print-directory admin
@@ -53,8 +60,9 @@ down: stop infra-down ## Stop everything started here; data is kept
 
 .PHONY: play
 play: build ## Run the game with bots in the foreground (Ctrl-C stops it)
-	@$(COMPOSE) up -d postgres >/dev/null && $(call wait_pg)
-	$(BIN)/dev -db '$(GAME_DB)' -addr $(ADDR) -nats-port -1 -bots $(BOTS) $(ARGS)
+	@$(COMPOSE) up -d postgres $(if $(filter vault,$(KMS)),vault) >/dev/null && $(call wait_pg)
+	@if [ "$(KMS)" = vault ]; then $(call wait_vault); fi
+	$(BIN)/dev -db '$(GAME_DB)' -kms $(KMS) -addr $(ADDR) -nats-port -1 -bots $(BOTS) $(ARGS)
 
 .PHONY: play-mem
 play-mem: build ## Run the game with bots and no database (balances in memory)
@@ -63,14 +71,14 @@ play-mem: build ## Run the game with bots and no database (balances in memory)
 .PHONY: stop
 stop: ## Stop the game and the services started here; leave the infrastructure up
 	@$(call stop_group,game gateway engine-a engine-b)
-	@$(call stop_group,ledger)
+	@$(call stop_group,ledger keeper)
 
 .PHONY: restart
 restart: stop up ## Restart the game
 
 .PHONY: status
 status: ## Show what is running
-	@for s in game ledger engine-a engine-b gateway; do \
+	@for s in game ledger keeper engine-a engine-b gateway; do \
 	  f=$(RUN)/$$s.pid; \
 	  if [ -f $$f ] && kill -0 $$(cat $$f) 2>/dev/null; then printf '  %-9s running  pid %-7s log %s\n' $$s $$(cat $$f) $(RUN)/$$s.log; \
 	  elif [ -f $$f ]; then printf '  %-9s exited   (see %s)\n' $$s $(RUN)/$$s.log; fi; \
@@ -85,10 +93,12 @@ logs: ## Follow the logs of everything started here
 ## ------------------------------------------------------------------ separate services
 
 .PHONY: stack-up
-stack-up: infra-up build ## Run ledger, two engines (leader + standby) and a gateway as separate processes
+stack-up: infra-up build ## Run ledger, keeper (on Vault), two engines (leader + standby) and a gateway as separate processes
 	@$(COMPOSE) exec -T postgres psql -U crash -d crash -tAc "SELECT 1 FROM pg_database WHERE datname = 'crash_stack'" | grep -q 1 \
 	  || $(COMPOSE) exec -T postgres createdb -U crash crash_stack
+	@$(call wait_vault)
 	$(call launch,ledger,$(BIN)/ledger -nats $(NATS_URL) -db '$(STACK_DB)')
+	$(call launch,keeper,$(BIN)/keeper -nats $(NATS_URL) -db '$(STACK_DB)' -kms vault)
 	$(call launch,engine-a,$(BIN)/engined -nats $(NATS_URL) -db '$(STACK_DB)')
 	$(call launch,engine-b,$(BIN)/engined -nats $(NATS_URL) -db '$(STACK_DB)')
 	$(call launch,gateway,$(BIN)/gateway -nats $(NATS_URL) -addr $(ADDR) -dev-auth -web cmd/dev/web)
@@ -103,17 +113,17 @@ stack-down: stop ## Stop the separate services (alias of stop)
 ## ------------------------------------------------------------------ infrastructure
 
 .PHONY: infra-up
-infra-up: ## Start Postgres and NATS (docker compose)
+infra-up: ## Start Postgres, NATS and Vault (docker compose)
 	@$(COMPOSE) up -d
 	@$(call wait_pg)
 
 .PHONY: infra-down
-infra-down: ## Stop Postgres and NATS; their volumes are kept
+infra-down: ## Stop Postgres, NATS and Vault; their volumes are kept
 	$(COMPOSE) down
 
 .PHONY: infra-reset
-infra-reset: ## DELETE all balances and events: compose volumes and the game's local event store
-	@read -p "This deletes every balance, bet and event. Type 'reset' to go on: " a && [ "$$a" = reset ]
+infra-reset: ## DELETE all balances, events and seal keys: compose volumes (Vault's too) and ~/.cache/crashgame
+	@read -p "This deletes every balance, bet, event and seal key. Type 'reset' to go on: " a && [ "$$a" = reset ]
 	@$(MAKE) --no-print-directory stop
 	$(COMPOSE) down -v
 	rm -rf "$${XDG_CACHE_HOME:-$$HOME/.cache}/crashgame"
@@ -144,7 +154,7 @@ web-dev: web/node_modules/.package-lock.json ## Client with hot reload on :5173;
 	cd web && CRASH_GATEWAY=$(ADDR) npm run dev
 
 .PHONY: test
-test: ## Go tests (set CRASH_TEST_DATABASE_URL to include the Postgres ones) and the client type check
+test: ## Go tests (CRASH_TEST_DATABASE_URL and CRASH_TEST_VAULT_ADDR add the Postgres and Vault ones) and the client type check
 	go test -race ./...
 	@if [ -d web/node_modules ]; then cd web && npm run typecheck; fi
 
@@ -185,6 +195,11 @@ define stop_group
 	  if kill -0 $$p 2>/dev/null; then echo "$$s did not stop in 30s; killing it"; kill -KILL $$p; fi; \
 	  rm -f $$f; \
 	done
+endef
+
+define wait_vault
+	for i in $$(seq 60); do $(COMPOSE) exec -T vault test -f /tmp/ready 2>/dev/null && exit 0; sleep 0.5; done; \
+	echo "Vault did not become ready; last log lines:"; $(COMPOSE) logs --tail 20 vault; exit 1
 endef
 
 define wait_pg

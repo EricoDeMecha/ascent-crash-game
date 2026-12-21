@@ -8,12 +8,16 @@
 
 CREATE TABLE IF NOT EXISTS games (
     game         text PRIMARY KEY,
-    chain_secret text NOT NULL,  -- production: keep this in a KMS or HSM, not here
+    chain_secret text,           -- legacy plain-text secret: the keeper seals it and clears this
     chain_length integer NOT NULL,
     commitment   text NOT NULL,  -- published before round 1
     salt         text NOT NULL,
     created_at   timestamptz NOT NULL DEFAULT now()
 );
+-- The chain's last link, sealed by the keeper's KMS (Vault Transit, or a
+-- local key). Only the keeper can open it; nothing else needs the secret.
+ALTER TABLE games ADD COLUMN IF NOT EXISTS chain_sealed text;
+ALTER TABLE games ALTER COLUMN chain_secret DROP NOT NULL;
 -- The fencing token of the engine allowed to run the game (see the engine
 -- fence functions below).
 ALTER TABLE games ADD COLUMN IF NOT EXISTS engine_token bigint NOT NULL DEFAULT 0;
@@ -260,6 +264,47 @@ BEGIN
     END IF;
     INSERT INTO rounds (game, round) VALUES (p_game, p_round) ON CONFLICT DO NOTHING;
     RETURN true;
+END $$;
+
+-- Seed releases: the keeper hands each round's seed to the game's engine
+-- only through ledger_release_seed, and records every release here.
+CREATE TABLE IF NOT EXISTS seed_releases (
+    game        text NOT NULL REFERENCES games (game),
+    round       bigint NOT NULL,
+    token       bigint NOT NULL,  -- the engine's fencing token
+    holder      text NOT NULL DEFAULT '',  -- the engine's name, for operators
+    released_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (game, round)
+);
+
+-- ledger_release_seed decides whether the keeper may give round p_round's
+-- seed to the engine holding p_token. Only the newest round, recorded open by
+-- that engine, qualifies, and each round is released to one engine only (a
+-- retry by the same engine is fine). Any other round is refused, so whoever
+-- holds an engine's credentials learns at most the round being played: a
+-- later round must be opened first, and an opened round is never replayed.
+-- It returns 'ok', 'fenced' (not the game's engine), 'not_open' (not the
+-- newest open round) or 'released' (given to another engine already).
+CREATE OR REPLACE FUNCTION ledger_release_seed(p_game text, p_round bigint, p_token bigint, p_holder text)
+RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_token bigint;
+BEGIN
+    IF NOT ledger_engine_holds(p_game, p_token) THEN
+        RETURN 'fenced';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM rounds r WHERE r.game = p_game AND r.round = p_round AND r.status = 'open')
+       OR EXISTS (SELECT 1 FROM rounds r WHERE r.game = p_game AND r.round > p_round) THEN
+        RETURN 'not_open';
+    END IF;
+    INSERT INTO seed_releases (game, round, token, holder) VALUES (p_game, p_round, p_token, p_holder)
+        ON CONFLICT DO NOTHING;
+    SELECT s.token INTO v_token FROM seed_releases s WHERE s.game = p_game AND s.round = p_round;
+    IF v_token <> p_token THEN
+        RETURN 'released';
+    END IF;
+    RETURN 'ok';
 END $$;
 
 -- ledger_place_bet records which round a stake is in (the writer calls it

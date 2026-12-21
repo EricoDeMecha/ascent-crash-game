@@ -106,7 +106,7 @@ func startStack(t *testing.T, chain *fair.Chain, users ...string) *stack {
 			t.Fatal(err)
 		}
 		eng, err := engine.New(engine.Config{Round: fastConfig(), BettingWindow: 400 * time.Millisecond, Logger: quiet},
-			chain, s.wallet, engine.WalletSettler(s.wallet, s.pub, quiet))
+			engine.LocalSeeds(chain), s.wallet, engine.WalletSettler(s.wallet, s.pub, quiet))
 		if err != nil {
 			t.Fatal(err)
 		}

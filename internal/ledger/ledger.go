@@ -1,7 +1,8 @@
 // Package ledger is the game's money in Postgres: a double-entry ledger, the
 // player wallet the engine debits, the writer that applies the engine's
-// event log, and the hash chain and round registry that let an engine
-// restart without reusing a seed.
+// event log, and the game and round registry that let an engine restart
+// without reusing a seed. The chain secret itself is the keeper's
+// (internal/keeper): it is stored here only sealed.
 //
 // Money moves in exactly two places:
 //
@@ -49,48 +50,116 @@ func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	return nil
 }
 
-// EnsureGame loads game's hash chain, creating it on first use. The chain and
-// salt are fixed for the life of the game: they are what players verify
-// against, so a different salt is an error, not an update.
-func EnsureGame(ctx context.Context, db *pgxpool.Pool, game, salt string, chainLength int) (*fair.Chain, error) {
-	load := func() (secret, commitment, storedSalt string, length int, err error) {
-		err = db.QueryRow(ctx, `SELECT chain_secret, chain_length, commitment, salt FROM games WHERE game = $1`, game).
-			Scan(&secret, &length, &commitment, &storedSalt)
-		return
-	}
-	secretHex, commitment, storedSalt, length, err := load()
+// Game is a game's row: its public commitment, salt and length, and its
+// chain secret sealed by the keeper's KMS. Only the keeper (internal/keeper)
+// creates games and opens the sealed secret; engines need only the public
+// fields (JoinGame).
+type Game struct {
+	Name       string
+	Salt       string
+	Length     int       // playable rounds
+	Commitment fair.Seed // published before round 1
+	Sealed     string    // the chain's last link, sealed; empty only in a legacy row
+	// Plain is set only in a row from before the keeper, which kept the
+	// secret in plain text. The keeper seals it (SealGame).
+	Plain *fair.Seed
+}
+
+// ErrNoGame means the game has not been created yet: the keeper creates it.
+var ErrNoGame = errors.New("ledger: game not created yet")
+
+// LoadGame reads a game's row. It returns ErrNoGame if there is none.
+func LoadGame(ctx context.Context, db *pgxpool.Pool, game string) (Game, error) {
+	g := Game{Name: game}
+	var commitment string
+	var plain, sealed *string
+	err := db.QueryRow(ctx, `SELECT chain_secret, chain_sealed, chain_length, commitment, salt FROM games WHERE game = $1`, game).
+		Scan(&plain, &sealed, &g.Length, &commitment, &g.Salt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		// First start: make the chain. If another engine races us, its row
-		// wins and we load that one.
-		fresh := fair.NewChain(chainLength)
-		secret, _ := fresh.Seed(uint64(chainLength))
-		_, err = db.Exec(ctx, `
-			INSERT INTO games (game, chain_secret, chain_length, commitment, salt)
-			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (game) DO NOTHING`,
-			game, secret.String(), chainLength, fresh.Commitment().String(), salt)
+		return Game{}, ErrNoGame
+	}
+	if err != nil {
+		return Game{}, fmt.Errorf("ledger: load game: %w", err)
+	}
+	if g.Commitment, err = fair.ParseSeed(commitment); err != nil {
+		return Game{}, fmt.Errorf("ledger: game %q: commitment: %w", game, err)
+	}
+	if sealed != nil {
+		g.Sealed = *sealed
+	}
+	if plain != nil {
+		s, err := fair.ParseSeed(*plain)
 		if err != nil {
-			return nil, fmt.Errorf("ledger: create game: %w", err)
+			return Game{}, fmt.Errorf("ledger: game %q: stored chain secret: %w", game, err)
 		}
-		secretHex, commitment, storedSalt, length, err = load()
+		g.Plain = &s
 	}
+	if g.Sealed == "" && g.Plain == nil {
+		return Game{}, fmt.Errorf("ledger: game %q has no chain secret", game)
+	}
+	return g, nil
+}
+
+// CreateGame stores a new game with its sealed secret. If the game exists
+// already, as when two keepers race, it changes nothing: load it again.
+func CreateGame(ctx context.Context, db *pgxpool.Pool, g Game) error {
+	if g.Sealed == "" {
+		return errors.New("ledger: create game: the secret must be sealed")
+	}
+	_, err := db.Exec(ctx, `
+		INSERT INTO games (game, chain_sealed, chain_length, commitment, salt)
+		VALUES ($1, $2, $3, $4, $5) ON CONFLICT (game) DO NOTHING`,
+		g.Name, g.Sealed, g.Length, g.Commitment.String(), g.Salt)
 	if err != nil {
-		return nil, fmt.Errorf("ledger: load game: %w", err)
+		return fmt.Errorf("ledger: create game: %w", err)
 	}
-	if storedSalt != salt {
-		return nil, fmt.Errorf("ledger: game %q was created with a different salt; the salt cannot change", game)
-	}
-	secret, err := fair.ParseSeed(secretHex)
+	return nil
+}
+
+// SealGame replaces a legacy row's plain-text secret with its sealed form.
+// It reports false if the row no longer holds plain (another keeper sealed
+// it first): load it again.
+func SealGame(ctx context.Context, db *pgxpool.Pool, game string, plain fair.Seed, sealed string) (bool, error) {
+	tag, err := db.Exec(ctx, `
+		UPDATE games SET chain_sealed = $3, chain_secret = NULL
+		 WHERE game = $1 AND chain_secret = $2 AND chain_sealed IS NULL`, game, plain.String(), sealed)
 	if err != nil {
-		return nil, fmt.Errorf("ledger: stored chain secret: %w", err)
+		return false, fmt.Errorf("ledger: seal game: %w", err)
 	}
-	chain := fair.ChainFrom(secret, length)
-	if chain.Commitment().String() != commitment {
-		return nil, fmt.Errorf("ledger: game %q: chain does not match its published commitment", game)
+	return tag.RowsAffected() == 1, nil
+}
+
+// JoinGame is how an engine starts: it loads the game's public fields and
+// checks its salt, without touching the secret. The salt is fixed for the
+// life of the game, since players verify crash points against it, so a
+// different one is an error. It returns ErrNoGame until the keeper has
+// created the game.
+func JoinGame(ctx context.Context, db *pgxpool.Pool, game, salt string) (Game, error) {
+	g, err := LoadGame(ctx, db, game)
+	if err != nil {
+		return Game{}, err
+	}
+	if g.Salt != salt {
+		return Game{}, fmt.Errorf("ledger: game %q was created with a different salt; the salt cannot change", game)
 	}
 	if _, err := db.Exec(ctx, `INSERT INTO accounts (id, kind) VALUES ($1, 'house') ON CONFLICT DO NOTHING`, "house:"+game); err != nil {
-		return nil, fmt.Errorf("ledger: house account: %w", err)
+		return Game{}, fmt.Errorf("ledger: house account: %w", err)
 	}
-	return chain, nil
+	g.Sealed, g.Plain = "", nil // the engine has no use for them
+	return g, nil
+}
+
+// ReleaseSeed asks Postgres whether the keeper may give round's seed to the
+// engine holding token, and records the release if so. The status is one of
+// "ok", "fenced", "not_open" or "released"; see ledger_release_seed in
+// schema.sql.
+func ReleaseSeed(ctx context.Context, db *pgxpool.Pool, game string, round, token uint64, holder string) (string, error) {
+	var status string
+	err := db.QueryRow(ctx, `SELECT ledger_release_seed($1, $2, $3, $4)`, game, int64(round), int64(token), holder).Scan(&status)
+	if err != nil {
+		return "", fmt.Errorf("ledger: release seed: %w", err)
+	}
+	return status, nil
 }
 
 // NextRound is the round a (re)starting engine should play first: one past

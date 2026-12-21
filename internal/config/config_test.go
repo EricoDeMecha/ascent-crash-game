@@ -72,6 +72,8 @@ func TestParseRejects(t *testing.T) {
 		"bad level":        "log:\n  level: loud\n",
 		"short window":     "game:\n  betting_window: 10ms\n",
 		"not a multiplier": "game:\n  max_multiplier: lots\n",
+		"unknown kms":      "keeper:\n  kms: hsm\n",
+		"short local key":  "keeper:\n  local_key: abcd\n",
 	} {
 		if _, err := Parse([]byte(doc)); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -137,8 +139,13 @@ func dump(t *testing.T, c Config) string {
 func TestMarshalHidesThePassword(t *testing.T) {
 	c := Default()
 	c.Database.URL = "postgres://crash:s3cret@db:5432/crash"
+	c.Keeper.LocalKey = strings.Repeat("ab", 32)
+	c.Keeper.Vault.Token = "hvs.t0ken"
 	b, err := c.Marshal()
 	if err != nil || strings.Contains(string(b), "s3cret") || !strings.Contains(string(b), "crash:xxxxx@db") {
 		t.Fatalf("%v\n%s", err, b)
+	}
+	if strings.Contains(string(b), "abab") || strings.Contains(string(b), "t0ken") {
+		t.Fatalf("keeper secrets shown:\n%s", b)
 	}
 }

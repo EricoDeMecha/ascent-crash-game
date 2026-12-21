@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -49,7 +50,7 @@ func startEngine(t *testing.T, chain *fair.Chain, users ...string) *harness {
 	}
 	events := make(chan Event, 1024)
 	sink := WalletSettler(w, SinkFunc(func(_ uint64, e Event) { events <- e }), nil)
-	eng, err := New(Config{Round: fastConfig(), BettingWindow: 150 * time.Millisecond}, chain, w, sink)
+	eng, err := New(Config{Round: fastConfig(), BettingWindow: 150 * time.Millisecond}, LocalSeeds(chain), w, sink)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +228,7 @@ func TestEventsAreNumberedAndSnapshotsLineUp(t *testing.T) {
 		ev  Event
 	}
 	events := make(chan numbered, 1024)
-	eng, err := New(Config{Round: fastConfig(), BettingWindow: 150 * time.Millisecond}, chain, w,
+	eng, err := New(Config{Round: fastConfig(), BettingWindow: 150 * time.Millisecond}, LocalSeeds(chain), w,
 		SinkFunc(func(seq uint64, ev Event) { events <- numbered{seq, ev} }))
 	if err != nil {
 		t.Fatal(err)
@@ -292,7 +293,7 @@ func TestHaltStopsMidRound(t *testing.T) {
 			w.Deposit("u", 10_000)
 			events := make(chan Event, 1024)
 			halt := make(chan struct{})
-			eng, err := New(Config{Round: cfg, BettingWindow: 150 * time.Millisecond, Halt: halt}, chain, w,
+			eng, err := New(Config{Round: cfg, BettingWindow: 150 * time.Millisecond, Halt: halt}, LocalSeeds(chain), w,
 				SinkFunc(func(_ uint64, e Event) { events <- e }))
 			if err != nil {
 				t.Fatal(err)
@@ -328,5 +329,66 @@ func TestHaltStopsMidRound(t *testing.T) {
 				t.Errorf("command after halt: %v", err)
 			}
 		})
+	}
+}
+
+// flakySeeds fails the first n requests with err, then serves chain.
+type flakySeeds struct {
+	chain *fair.Chain
+	err   error
+	n     int
+	calls int
+}
+
+func (f *flakySeeds) Seed(ctx context.Context, round uint64) (fair.Seed, error) {
+	f.calls++ // only Run's goroutine calls it
+	if f.calls <= f.n {
+		return fair.Seed{}, f.err
+	}
+	return f.chain.Seed(round)
+}
+
+func TestEngineWaitsForAnUnavailableSeed(t *testing.T) {
+	chain, _ := chainWhere(t, fastConfig(), func(uint64) bool { return true })
+	seeds := &flakySeeds{chain: chain, err: fmt.Errorf("keeper down: %w", ErrSeedUnavailable), n: 1}
+	events := make(chan Event, 1024)
+	eng, err := New(Config{Round: fastConfig(), BettingWindow: 150 * time.Millisecond},
+		seeds, wallet.NewMemory(), SinkFunc(func(_ uint64, e Event) { events <- e }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	start := time.Now()
+	go func() { _ = eng.Run(ctx) }()
+	opened := waitFor(t, events, round1[RoundOpened])
+	if took := time.Since(start); took < 900*time.Millisecond {
+		t.Errorf("round 1 opened after %v, before the retry", took)
+	}
+	want, _ := chain.Seed(1)
+	if opened.SeedHash != want.Hash() {
+		t.Error("round 1 opened with the wrong seed")
+	}
+}
+
+func TestEngineStopsOnABadSeedSource(t *testing.T) {
+	chain, _ := chainWhere(t, fastConfig(), func(uint64) bool { return true })
+	bad := errors.New("the seed does not chain to the commitment")
+	eng, err := New(Config{Round: fastConfig(), BettingWindow: 150 * time.Millisecond},
+		&flakySeeds{chain: chain, err: bad, n: 1}, wallet.NewMemory(), SinkFunc(func(uint64, Event) {
+			t.Error("an event was published without a seed")
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- eng.Run(context.Background()) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, bad) {
+			t.Errorf("Run: %v, want the source's error", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Run kept going after a permanent seed error")
 	}
 }

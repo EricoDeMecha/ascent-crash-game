@@ -47,6 +47,7 @@ func TestEngineFailover(t *testing.T) {
 	}
 
 	go func() { _ = app.RunLedger(ctx, connect("ledger"), db, app.LedgerOptions{Logger: quiet}) }()
+	startKeeper(t, ctx, connect("keeper"), db)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

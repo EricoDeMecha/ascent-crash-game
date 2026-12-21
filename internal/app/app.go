@@ -22,6 +22,7 @@ import (
 	"crashgame/internal/engine"
 	"crashgame/internal/fair"
 	"crashgame/internal/gateway"
+	"crashgame/internal/keeper"
 	"crashgame/internal/lease"
 	"crashgame/internal/ledger"
 	"crashgame/internal/wallet"
@@ -57,11 +58,13 @@ type EngineOptions struct {
 	Game          string
 	Round         engine.RoundConfig // Round.Salt is the game's public salt
 	BettingWindow time.Duration
-	ChainLength   int   // used when the game is created
+	ChainLength   int   // rounds in the in-memory chain, without DB
 	Grant         int64 // play money for each new player; 0 with real money
-	// DB is the ledger database. Without it the engine runs in dev mode: an
-	// in-memory wallet and chain, both lost on restart, events on core NATS
-	// with no ledger, and no lease, so it must be the only engine.
+	// DB is the ledger database. With it, the game's keeper (RunKeeper) must
+	// run too: it creates the game and releases each round's seed. Without
+	// it the engine runs in dev mode: an in-memory wallet and chain, both
+	// lost on restart, events on core NATS with no ledger, and no lease, so
+	// it must be the only engine.
 	DB     *pgxpool.Pool
 	Stream bus.StreamConfig
 	// LeaseTTL is how long the game stays down when its engine dies, before
@@ -165,7 +168,7 @@ func lead(ctx context.Context, nc *nats.Conn, js jetstream.JetStream, l *lease.L
 		}
 	}()
 
-	chain, err := ledger.EnsureGame(ctx, o.DB, o.Game, string(o.Round.Salt), o.ChainLength)
+	game, err := waitForGame(ctx, o)
 	if err != nil {
 		return err
 	}
@@ -192,7 +195,17 @@ func lead(ctx context.Context, nc *nats.Conn, js jetstream.JetStream, l *lease.L
 		}
 		return err
 	}
-	log.Info("hash chain ready", "game", o.Game, "rounds", chain.Len(), "commitment", chain.Commitment().String(), "first_round", first)
+	subjects, err := bus.SubjectsFor(o.Game)
+	if err != nil {
+		return err
+	}
+	// The engine never holds the chain: the keeper releases each round's
+	// seed once the round is recorded open, and the client checks it
+	// against the commitment.
+	seeds := keeper.NewClient(nc, subjects.Seed, keeper.ClientOptions{
+		Token: token, Holder: o.Holder, Commitment: game.Commitment, OnFenced: stop,
+	})
+	log.Info("game ready; seeds come from the keeper", "game", o.Game, "rounds", game.Length, "commitment", game.Commitment.String(), "first_round", first)
 
 	eng, err := engine.New(engine.Config{
 		Round:         o.Round,
@@ -201,7 +214,7 @@ func lead(ctx context.Context, nc *nats.Conn, js jetstream.JetStream, l *lease.L
 		OpenRound:     openRound,
 		Halt:          halt,
 		Logger:        log,
-	}, chain, wal, pub) // payouts are applied by the ledger writer
+	}, seeds, wal, pub) // payouts are applied by the ledger writer
 	if err != nil {
 		return err
 	}
@@ -230,6 +243,25 @@ func lead(ctx context.Context, nc *nats.Conn, js jetstream.JetStream, l *lease.L
 	return runErr
 }
 
+// waitForGame loads the game's public fields, waiting while the keeper has
+// not created the game yet.
+func waitForGame(ctx context.Context, o EngineOptions) (ledger.Game, error) {
+	for i := 0; ; i++ {
+		g, err := ledger.JoinGame(ctx, o.DB, o.Game, string(o.Round.Salt))
+		if !errors.Is(err, ledger.ErrNoGame) {
+			return g, err
+		}
+		if i%30 == 0 {
+			o.Logger.Warn("waiting for the keeper to create the game", "game", o.Game)
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return ledger.Game{}, ctx.Err()
+		}
+	}
+}
+
 // runMemoryEngine runs without a database: dev mode.
 func runMemoryEngine(ctx context.Context, nc *nats.Conn, o EngineOptions) error {
 	log := o.Logger
@@ -255,7 +287,7 @@ func runMemoryEngine(ctx context.Context, nc *nats.Conn, o EngineOptions) error 
 		Round:         o.Round,
 		BettingWindow: o.BettingWindow,
 		Logger:        log,
-	}, chain, mem, engine.WalletSettler(mem, pub, log)) // payouts credited in-process
+	}, engine.LocalSeeds(chain), mem, engine.WalletSettler(mem, pub, log)) // payouts credited in-process
 	if err != nil {
 		return err
 	}
@@ -303,6 +335,17 @@ func serveMemoryBalances(nc *nats.Conn, mem *wallet.Faucet) ([]*nats.Subscriptio
 		return nil, err
 	}
 	return []*nats.Subscription{balances, board}, nil
+}
+
+// RunKeeper runs a game's keeper until ctx is canceled: it holds the chain
+// secret, sealed at rest by o.Sealer, and releases each round's seed to the
+// game's leading engine. See package keeper.
+func RunKeeper(ctx context.Context, nc *nats.Conn, o keeper.Options) error {
+	err := keeper.Run(ctx, nc, o)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
 }
 
 // LedgerOptions configures RunLedger.

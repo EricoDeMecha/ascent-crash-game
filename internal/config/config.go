@@ -11,6 +11,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 
 	"crashgame/internal/engine"
 	"crashgame/internal/gateway"
+	"crashgame/internal/keeper"
 	"crashgame/internal/lease"
 )
 
@@ -41,6 +43,7 @@ type Config struct {
 	Database Database `yaml:"database"`
 	Game     Game     `yaml:"game"`
 	Engine   Engine   `yaml:"engine"`
+	Keeper   Keeper   `yaml:"keeper"`
 	Gateway  Gateway  `yaml:"gateway"`
 	Ledger   Ledger   `yaml:"ledger"`
 	Admin    Admin    `yaml:"admin"`
@@ -90,6 +93,44 @@ type Game struct {
 type Engine struct {
 	LeaseTTL time.Duration `yaml:"lease_ttl"`
 	Holder   string        `yaml:"holder"` // name in the lease; default host:pid
+}
+
+// Keeper is the process that holds the hash-chain secret (cmd/keeper; cmd/dev
+// runs one in-process when it has a database).
+type Keeper struct {
+	// KMS seals the secret in the database: "local", with LocalKey, or
+	// "vault", with Vault's Transit engine.
+	KMS      string `yaml:"kms"`
+	LocalKey string `yaml:"local_key"` // 64 hex characters; cmd/dev makes one if empty
+	Vault    Vault  `yaml:"vault"`
+}
+
+// Vault locates the Transit key the keeper seals with.
+type Vault struct {
+	Addr      string `yaml:"addr"`
+	Token     string `yaml:"token"`
+	Mount     string `yaml:"mount"`
+	Key       string `yaml:"key"`
+	Namespace string `yaml:"namespace"`
+}
+
+// Sealer builds the configured KMS client.
+func (k Keeper) Sealer() (keeper.Sealer, error) {
+	switch k.KMS {
+	case "local":
+		if k.LocalKey == "" {
+			return nil, errors.New("keeper.local_key (or $CRASH_SEAL_KEY) is required with kms: local")
+		}
+		key, err := keeper.ParseLocalKey(k.LocalKey)
+		if err != nil {
+			return nil, err
+		}
+		return keeper.NewLocalSealer(key)
+	case "vault":
+		v := k.Vault
+		return keeper.NewVaultSealer(keeper.VaultConfig{Addr: v.Addr, Token: v.Token, Mount: v.Mount, Key: v.Key, Namespace: v.Namespace})
+	}
+	return nil, fmt.Errorf("keeper.kms %q: want local or vault", k.KMS)
 }
 
 // Gateway is the WebSocket edge.
@@ -150,6 +191,16 @@ func Default() Config {
 			MaxMultiplier: Multiplier(r.MaxMultiplier),
 		},
 		Engine: Engine{LeaseTTL: lease.DefaultTTL},
+		Keeper: Keeper{
+			KMS:      "local",
+			LocalKey: os.Getenv("CRASH_SEAL_KEY"),
+			Vault: Vault{
+				Addr:  cmp.Or(os.Getenv("VAULT_ADDR"), "http://127.0.0.1:8200"),
+				Token: os.Getenv("VAULT_TOKEN"),
+				Mount: "transit",
+				Key:   "crash-chain",
+			},
+		},
 		Gateway: Gateway{
 			Addr:                ":8080",
 			FlushInterval:       100 * time.Millisecond,
@@ -302,6 +353,14 @@ func (c Config) Validate() error {
 	}
 	if c.Engine.LeaseTTL < time.Second {
 		bad("engine.lease_ttl must be at least 1s")
+	}
+	if c.Keeper.KMS != "local" && c.Keeper.KMS != "vault" {
+		bad("keeper.kms must be local or vault")
+	}
+	if c.Keeper.LocalKey != "" {
+		if _, err := keeper.ParseLocalKey(c.Keeper.LocalKey); err != nil {
+			bad("keeper.local_key: %v", err)
+		}
 	}
 	if c.Ledger.OrphanAge < time.Minute {
 		bad("ledger.orphan_age must be at least 1m")
@@ -475,8 +534,15 @@ func (c Config) Write(path string) error {
 }
 
 // Marshal renders the configuration as YAML, every setting included. The
-// database URL is replaced by a placeholder when it holds a password.
+// database URL is replaced by a placeholder when it holds a password, and so
+// are the keeper's local key and Vault token.
 func (c Config) Marshal() ([]byte, error) {
+	if c.Keeper.LocalKey != "" {
+		c.Keeper.LocalKey = "xxxxx"
+	}
+	if c.Keeper.Vault.Token != "" {
+		c.Keeper.Vault.Token = "xxxxx"
+	}
 	if u, err := url.Parse(c.Database.URL); err == nil && u.User != nil {
 		if _, ok := u.User.Password(); ok {
 			u.User = url.UserPassword(u.User.Username(), "xxxxx")

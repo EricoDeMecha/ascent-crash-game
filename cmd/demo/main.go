@@ -85,7 +85,7 @@ func main() {
 	})
 
 	eng, err := engine.New(engine.Config{Round: cfg, BettingWindow: 1500 * time.Millisecond},
-		chain, w, engine.WalletSettler(w, printer, nil))
+		engine.LocalSeeds(chain), w, engine.WalletSettler(w, printer, nil))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

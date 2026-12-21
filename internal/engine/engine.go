@@ -47,10 +47,29 @@ type Snapshot struct {
 	Limits      Limits       `json:"limits"`
 }
 
-// SeedSource yields each round's chain seed. *fair.Chain implements it.
+// SeedSource yields each round's chain seed. The engine asks for a round's
+// seed once the round is recorded open (Config.OpenRound), just before it
+// opens it. In production the source is the keeper (internal/keeper), which
+// releases one round at a time; LocalSeeds serves a chain held in memory.
+//
+// An error that wraps ErrSeedUnavailable is retried every second, and the
+// game waits between rounds until the seed arrives. Any other error stops
+// Run: the engine never plays a round without its seed.
 type SeedSource interface {
-	Seed(round uint64) (fair.Seed, error)
+	Seed(ctx context.Context, round uint64) (fair.Seed, error)
 }
+
+// ErrSeedUnavailable marks a SeedSource error worth retrying, such as the
+// keeper being unreachable.
+var ErrSeedUnavailable = errors.New("engine: seed unavailable")
+
+// LocalSeeds serves seeds from a chain held in memory, for development
+// without a database, tests and the simulator.
+func LocalSeeds(c *fair.Chain) SeedSource { return localSeeds{c} }
+
+type localSeeds struct{ c *fair.Chain }
+
+func (l localSeeds) Seed(_ context.Context, round uint64) (fair.Seed, error) { return l.c.Seed(round) }
 
 // Config configures an Engine.
 type Config struct {
@@ -245,12 +264,39 @@ func (e *Engine) Run(ctx context.Context) error {
 		if err := e.openRound(ctx, id); err != nil {
 			return err
 		}
-		seed, err := e.seeds.Seed(id)
+		seed, err := e.seed(ctx, id)
 		if err != nil {
-			return fmt.Errorf("engine: round %d: %w", id, err)
+			return err
 		}
 		if err := e.runRound(ctx, NewRound(id, seed, e.cfg.Round)); err != nil {
 			return err
+		}
+	}
+}
+
+// seed fetches round id's seed, retrying while the source is unavailable.
+func (e *Engine) seed(ctx context.Context, id uint64) (fair.Seed, error) {
+	for {
+		seed, err := e.seeds.Seed(ctx, id)
+		if err == nil {
+			return seed, nil
+		}
+		if e.halted() {
+			return fair.Seed{}, ErrHalted
+		}
+		if ctx.Err() != nil {
+			return fair.Seed{}, ctx.Err()
+		}
+		if !errors.Is(err, ErrSeedUnavailable) {
+			return fair.Seed{}, fmt.Errorf("engine: round %d: %w", id, err)
+		}
+		e.log.Error("the round's seed is unavailable; the game waits and retries", "round", id, "err", err)
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return fair.Seed{}, ctx.Err()
+		case <-e.cfg.Halt:
+			return fair.Seed{}, ErrHalted
 		}
 	}
 }

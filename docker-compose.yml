@@ -1,5 +1,6 @@
-# NATS (with JetStream) and Postgres for running the services as separate
-# processes. Development settings: no auth on NATS, a fixed Postgres password.
+# NATS (with JetStream), Postgres and Vault for running the services as
+# separate processes. Development settings: no auth on NATS, a fixed Postgres
+# password, a Vault that unseals itself.
 #
 #   make up          (or make stack-up; see `make help` and the README)
 services:
@@ -25,6 +26,25 @@ services:
     volumes:
       - pg-data:/var/lib/postgresql
 
+  # Vault, which the keeper seals the hash-chain secret with (keeper.kms:
+  # vault; `make stack-up` uses it). A development server that keeps its
+  # data in a volume: see vault/dev-server.sh. The keeper's token is
+  # dev-keeper-token.
+  vault:
+    image: hashicorp/vault:2.2
+    entrypoint: ["/bin/sh", "/vault/dev-server.sh"]
+    ports:
+      - "127.0.0.1:8200:8200"
+    volumes:
+      - ./vault/dev-server.sh:/vault/dev-server.sh:ro
+      # The transit key. Losing it loses every game sealed with it.
+      - vault-data:/vault/file
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 2s
+      retries: 30
+
 volumes:
   nats-data:
   pg-data:
+  vault-data:

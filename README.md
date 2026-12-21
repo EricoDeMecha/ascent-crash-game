@@ -51,6 +51,8 @@ with 600 bots to play against.
 - [x] Each round's seed hash is published before betting opens, and the seed is revealed when the round ends
 - [x] Verification in the browser with WebCrypto: it checks the chain link, the published
       hash and the crash point, without trusting the server
+- [x] The chain secret is held by one process, the keeper, and stored only sealed by Vault
+      Transit or a local key. Engines get one round's seed at a time and check it against the commitment.
 
 ### Game client
 
@@ -85,7 +87,8 @@ with 600 bots to play against.
 
 - [ ] Production authentication. Players are identified by name, for development only.
 - [ ] Deposits and withdrawals. Balances are play money.
-- [ ] Keeping the hash-chain secret in a key management service
+- [ ] NATS authentication. The bus is trusted: anyone on it could send commands or read
+      the keeper's replies, so production needs per-service NATS credentials.
 - [ ] Load testing at production scale
 
 ## Screenshots
@@ -111,6 +114,10 @@ make logs      # follow the logs
 make down      # stop everything; balances are kept
 ```
 
+`make up` runs a keeper inside the game process, sealing with a local key it keeps in
+`~/.cache/crashgame` (one per database). Use `make up KMS=vault` to seal with the Vault in
+docker compose instead. A game stays with the KMS it was sealed with.
+
 To try it without Docker, run `make play-mem` or `go run ./cmd/dev`. Balances are then
 kept in memory and reset on restart.
 
@@ -134,17 +141,24 @@ kept in memory and reset on restart.
                  │ engine       │────────────────────►│ JetStream    │
                  │ leader       │  publish events     │ CRASH_EVENTS │
                  │ + standbys   │────────────────────►└──────┬───────┘
-                 └──────┬───────┘                            │ applied exactly once
-                        │ stake debit (SQL)                  ▼
-                        │                             ┌──────────────┐
-                        └────────────────────────────►│ Postgres     │◄── ledger service
-                                                      └──────────────┘
+                 └──┬───────┬───┘                            │ applied exactly once
+     round's seed   │       │ stake debit (SQL)              ▼
+     (request/reply)▼       │                         ┌──────────────┐
+                 ┌──────────┴───┐                     │              │
+                 │ keeper       │─── may I release? ─►│ Postgres     │◄── ledger service
+                 └──────┬───────┘                     │              │
+                        │ seal / open                 └──────────────┘
+                        ▼
+                 ┌──────────────┐
+                 │ Vault Transit│
+                 └──────────────┘
 ```
 
 | Service | Role |
 |---|---|
 | **Engine** (`cmd/engined`) | Runs the rounds of one game. A single goroutine owns the current round, so cash-outs and the crash are decided in one order, with no locks. Rounds are a pure state machine that takes the time as input; the simulator uses the same code. Two or more run per game: one leads and the rest stand by. |
 | **Gateway** (`cmd/gateway`) | Holds the players' WebSocket connections, forwards bets and cash-outs to the engine, and fans out round events. Clients draw the curve themselves from the round's start time and growth rate; only the server decides cash-outs. |
+| **Keeper** (`cmd/keeper`) | Holds the hash-chain secret, the one value that reveals every future crash point. It is stored in Postgres only sealed by Vault Transit (or a local key in development), and only the keeper can open it. It creates the game, and hands each round's seed to the leading engine once the round is recorded open. See [Keeping the chain secret](#keeping-the-chain-secret). |
 | **Ledger** (`cmd/ledger`) | Applies the event log to Postgres: payouts, refunds, round results. It answers balance requests and pushes balance changes to gateways. It also serves the dashboard's statistics. |
 | **NATS + JetStream** | Commands are request/reply; round events are pub/sub. Money-moving events are made durable in JetStream before the player is told the outcome. A NATS key-value bucket holds the engine leases. |
 | **Postgres** | Double-entry books: every transfer is two entries that sum to zero, with an idempotency key and at most one settlement per bet. |
@@ -166,6 +180,8 @@ kept in memory and reset on restart.
 - **Stalled leader:** a leader that comes back after losing its lease is fenced. Its
   stake debits and round openings are refused by token in Postgres, and gateways
   ignore its events.
+- **Keeper down:** the game pauses between rounds: the engine retries every second and
+  continues when the keeper is back. No round is skipped or voided.
 - **Graceful shutdown:** the leader finishes the running round, then hands over within
   about 0.2 seconds.
 - **Missed events:** a gateway that detects a gap in the event sequence, or a new engine,
@@ -237,6 +253,36 @@ value, it links to the previous round's seed, and with the public salt it produc
 exactly the announced crash point. The game page runs these checks for any round in the
 history.
 
+### Keeping the chain secret
+
+The chain's last link is the secret behind every crash point. Whoever has it can see every
+round's outcome in advance, and nobody could tell, because every round still verifies. So:
+
+- **One holder.** Only the keeper can open the secret. Engines, the ledger and the
+  gateways never see it, and the keeper needs nothing but its database and its KMS.
+- **Sealed at rest.** The `games` table stores the secret sealed by Vault's Transit
+  engine, whose key never leaves Vault. Dumps, backups and replicas hold only ciphertext,
+  and the keeper's Vault token may do nothing but encrypt and decrypt with that key.
+- **One round at a time.** Postgres decides each release (`ledger_release_seed`): only the
+  leading engine, by its fencing token, and only for the newest round, once it is
+  recorded open. An engine that has been broken into therefore learns the round in
+  play, which it must know anyway, and nothing more. To get a later seed it would have to
+  open that round, and a round once opened is never played again. Every release is
+  recorded in `seed_releases`.
+- **Checked by the engine.** The engine hashes each seed it receives back to the
+  published commitment before playing it, so a wrong or tampered keeper stops the game
+  rather than playing rounds that players could not verify.
+
+The keeper keeps a checkpoint every 1,024 links (31 KB for a million rounds), so no seed
+costs more than 1,024 hashes. A game created before the keeper, with its secret in plain
+text, is sealed when the keeper first starts. Backups taken before then still hold the
+secret, so if those could have leaked, start a new game with a new chain.
+
+Still trusted: the NATS bus (see [Not yet included](#not-yet-included)) and whoever can
+use the keeper's Vault token. Running the keeper in a hardware enclave, such as Nitro
+Enclaves with a key policy tied to its attestation, would take even its own host out of
+the trust boundary.
+
 ## Configuration
 
 Every service reads `crash.yaml`. That file documents each setting, and a test keeps it
@@ -248,6 +294,7 @@ setting fails at startup.
 |---|---|
 | `game` | `house_edge` (3%), `betting_window` (5s), `curve_k`, `min_bet`, `max_bet`, `max_profit`, `max_round_loss`, `max_multiplier`, `starting_balance`, `salt` |
 | `engine` | `lease_ttl` (6s): how long a game is down before a standby takes over |
+| `keeper` | `kms`: `local` (`local_key`, from `$CRASH_SEAL_KEY`) or `vault` (`vault.addr`, `vault.token` from `$VAULT_ADDR` and `$VAULT_TOKEN`, `vault.mount`, `vault.key`) |
 | `gateway` | `flush_interval`, `feed_size`, `send_buffer`, rate limits, `origins` |
 | `nats` | `url`, `replicas`, `retention` |
 | `database` | `url`, from `$CRASH_DATABASE_URL` |
@@ -288,7 +335,9 @@ go run ./cmd/sim  # Monte Carlo: crash distribution and full rounds
 ```
 
 The Postgres tests run when `CRASH_TEST_DATABASE_URL` points to a server where they may
-create databases:
+create databases, and the Vault test when `CRASH_TEST_VAULT_ADDR` and
+`CRASH_TEST_VAULT_TOKEN` are set (`http://127.0.0.1:8200` and `dev-keeper-token` with
+docker compose):
 
 ```sh
 docker run -d --rm --name crash-pg-test -e POSTGRES_PASSWORD=test -p 127.0.0.1:5433:5432 \
@@ -300,7 +349,7 @@ To run the services as separate processes, the way they deploy:
 
 ```sh
 export CRASH_ADMIN_TOKEN=$(openssl rand -hex 16)   # optional: enables the dashboard
-make stack-up     # ledger, two engines (leader and standby) and a gateway
+make stack-up     # ledger, keeper (sealing with Vault), two engines (leader and standby) and a gateway
 make status
 make stack-down   # the leading engine finishes its round first
 ```
@@ -315,6 +364,7 @@ cmd/dev           everything in one process: embedded NATS, engine, gateway, led
 cmd/engined       the engine for one game
 cmd/gateway       the WebSocket gateway
 cmd/ledger        the ledger service
+cmd/keeper        the keeper: the chain secret, sealed, released one round at a time
 cmd/sim           Monte Carlo simulator
 cmd/demo          the engine alone, verifying every seed
 internal/fair     hash chain, crash points, verification
@@ -322,11 +372,13 @@ internal/engine   curve, round state machine, engine actor, events
 internal/gateway  connections, fan-out, feeds, resync, dashboard API
 internal/bus      NATS subjects, wire format, engine server and client
 internal/ledger   Postgres schema, wallet, event-log writer, statistics
+internal/keeper   the keeper, its KMS sealers (Vault Transit, local key) and the engine's client
 internal/lease    leader election with fencing tokens
 internal/wallet   wallet interface and in-memory wallet
 internal/config   crash.yaml loading and validation
 internal/app      service wiring shared by the commands
 web/              game client and house dashboard (TypeScript, PixiJS, Vite)
+vault/            the development Vault that docker compose runs
 crash.yaml        configuration
 Makefile          infrastructure and service control
 ```

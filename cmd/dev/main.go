@@ -1,7 +1,8 @@
 // Command dev runs the whole game in one process: an embedded NATS server
 // with JetStream, the engine, a gateway with a browser page at /, 600
-// WebSocket bots to play against and, with -db, the ledger. Every player,
-// you and the bots alike, starts with the same -deposit.
+// WebSocket bots to play against and, with -db, the ledger and the keeper,
+// which holds the hash-chain secret. Every player, you and the bots alike,
+// starts with the same -deposit.
 //
 //	go run ./cmd/dev                                # balances in memory
 //	go run ./cmd/dev -db postgres://…               # the real ledger; balances persist
@@ -24,10 +25,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -39,6 +43,7 @@ import (
 	"crashgame/internal/app"
 	"crashgame/internal/config"
 	"crashgame/internal/gateway"
+	"crashgame/internal/keeper"
 )
 
 func main() {
@@ -56,6 +61,7 @@ func main() {
 	flag.DurationVar(&cfg.Game.BettingWindow, "betting", cfg.Game.BettingWindow, "betting window")
 	flag.BoolVar(&cfg.Dev.Fast, "fast", cfg.Dev.Fast, "speed the curve up 5x, so 2x comes at ~2.3s")
 	flag.StringVar(&cfg.Database.URL, "db", cfg.Database.URL, "ledger database URL; empty keeps balances in memory")
+	flag.StringVar(&cfg.Keeper.KMS, "kms", cfg.Keeper.KMS, "with -db, what seals the chain secret: local or vault")
 	flag.Parse()
 	finish()
 
@@ -154,6 +160,30 @@ func main() {
 				Grant: grant, OrphanAge: cfg.Ledger.OrphanAge, AdoptStream: cfg.Ledger.AdoptStream, Logger: log,
 			})
 		})
+
+		if cfg.Keeper.KMS == "local" && cfg.Keeper.LocalKey == "" {
+			if cfg.Keeper.LocalKey, err = devSealKey(dbURL, log); err != nil {
+				log.Error("the keeper's local key", "err", err)
+				os.Exit(1)
+			}
+		}
+		sealer, err := cfg.Keeper.Sealer()
+		if err != nil {
+			log.Error("KMS", "err", err)
+			os.Exit(1)
+		}
+		keeperNC, err := app.ConnectNATS(ns.ClientURL(), "dev-keeper", log)
+		if err != nil {
+			log.Error("connecting to NATS", "err", err)
+			os.Exit(1)
+		}
+		defer keeperNC.Close()
+		run("keeper", func(ctx context.Context) error {
+			return app.RunKeeper(ctx, keeperNC, keeper.Options{
+				Game: cfg.Game.Name, Salt: cfg.Game.Salt, ChainLength: cfg.Game.ChainLength,
+				DB: db, Sealer: sealer, Logger: log,
+			})
+		})
 	}
 
 	page := pageHandler()
@@ -213,6 +243,46 @@ func jetStreamDir(dbURL string) (dir string, keep bool, err error) {
 	sum := sha256.Sum256([]byte(dbURL))
 	dir = filepath.Join(cache, "crashgame", "jetstream-"+hex.EncodeToString(sum[:6]))
 	return dir, true, os.MkdirAll(dir, 0o700)
+}
+
+// devSealKey returns the local key that seals the chain secret in dbURL's
+// database, making one on first use. It is kept beside the event store, one
+// per database, because a game sealed with it cannot be opened without it.
+// It keeps the secret out of the database and its backups, which is the
+// point here; production uses Vault (keeper.kms: vault).
+func devSealKey(dbURL string, log *slog.Logger) (string, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(dbURL))
+	path := filepath.Join(cache, "crashgame", "seal-"+hex.EncodeToString(sum[:6])+".key")
+	if b, err := os.ReadFile(path); err == nil {
+		return strings.TrimSpace(string(b)), nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
+	key := keeper.NewLocalKey()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) { // another run made it first
+		b, err := os.ReadFile(path)
+		return strings.TrimSpace(string(b)), err
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(key + "\n"); err != nil {
+		f.Close()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	log.Info("made a local key to seal the chain secret; the game cannot start without it", "path", path)
+	return key, nil
 }
 
 // randomToken makes up an admin token for one run of cmd/dev.

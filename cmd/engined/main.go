@@ -7,8 +7,10 @@
 // With -db, run two or more per game: they elect a leader through a lease in
 // NATS and the others stand by. If the leader dies, a standby takes over
 // within -lease-ttl; on SIGTERM the leader finishes its round and hands over
-// at once. Without -db it runs in dev mode, with balances and the hash chain
-// in memory, and must be the only engine for its game.
+// at once. The game's keeper (cmd/keeper) must run too: it creates the game
+// and releases each round's seed, and an engine never holds the chain.
+// Without -db it runs in dev mode, with balances and the hash chain in
+// memory, and must be the only engine for its game.
 package main
 
 import (
@@ -30,7 +32,7 @@ func main() {
 	flag.StringVar(&cfg.Game.Name, "game", cfg.Game.Name, "game name; one engine per game")
 	flag.DurationVar(&cfg.Game.BettingWindow, "betting", cfg.Game.BettingWindow, "betting window between rounds")
 	flag.StringVar(&cfg.Game.Salt, "salt", cfg.Game.Salt, "public salt committed before launch (required)")
-	flag.IntVar(&cfg.Game.ChainLength, "chain", cfg.Game.ChainLength, "rounds in the hash chain, when the game is first created")
+	flag.IntVar(&cfg.Game.ChainLength, "chain", cfg.Game.ChainLength, "rounds in the in-memory hash chain, without -db (with -db the keeper sets it)")
 	flag.Var(&cfg.Game.StartingBalance, "grant", "play money for each new player, in dollars; 0 for real money")
 	flag.IntVar(&cfg.NATS.Replicas, "replicas", cfg.NATS.Replicas, "JetStream replicas for the event stream (3 in production)")
 	flag.DurationVar(&cfg.Engine.LeaseTTL, "lease-ttl", cfg.Engine.LeaseTTL, "how long a dead leader keeps the game before a standby takes over (fixed when the lease bucket is first created)")

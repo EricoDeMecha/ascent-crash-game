@@ -89,9 +89,16 @@ func testJetStream(t *testing.T) (*nats.Conn, jetstream.JetStream, jetstream.Str
 	return nc, js, stream
 }
 
+// mustGame creates a game as the keeper would, and joins it as an engine.
 func mustGame(t *testing.T, db *pgxpool.Pool, game string) {
 	t.Helper()
-	if _, err := ledger.EnsureGame(context.Background(), db, game, "salt", 100); err != nil {
+	ctx := context.Background()
+	chain := fair.NewChain(100)
+	err := ledger.CreateGame(ctx, db, ledger.Game{Name: game, Salt: "salt", Length: 100, Commitment: chain.Commitment(), Sealed: "test:sealed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ledger.JoinGame(ctx, db, game, "salt"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -193,22 +200,37 @@ func TestConcurrentBetsNeverOverdraw(t *testing.T) {
 	checkBooks(t, db)
 }
 
-func TestGameChainIsStable(t *testing.T) {
+func TestGameIsCreatedOnce(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)
-	a, err := ledger.EnsureGame(ctx, db, "g", "salt", 50)
+	if _, err := ledger.JoinGame(ctx, db, "g", "salt"); !errors.Is(err, ledger.ErrNoGame) {
+		t.Fatalf("join before the keeper created it: %v, want ErrNoGame", err)
+	}
+	a, b := fair.NewChain(50), fair.NewChain(999)
+	for _, g := range []ledger.Game{
+		{Name: "g", Salt: "salt", Length: 50, Commitment: a.Commitment(), Sealed: "first"},
+		{Name: "g", Salt: "salt", Length: 999, Commitment: b.Commitment(), Sealed: "second"},
+	} {
+		if err := ledger.CreateGame(ctx, db, g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := ledger.LoadGame(ctx, db, "g")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := ledger.EnsureGame(ctx, db, "g", "salt", 999)
-	if err != nil {
-		t.Fatal(err)
+	if g.Commitment != a.Commitment() || g.Length != 50 || g.Sealed != "first" || g.Plain != nil {
+		t.Errorf("a second create must change nothing: %+v", g)
 	}
-	if a.Commitment() != b.Commitment() || b.Len() != 50 {
-		t.Error("a second start must load the same chain")
+	joined, err := ledger.JoinGame(ctx, db, "g", "salt")
+	if err != nil || joined.Sealed != "" || joined.Commitment != a.Commitment() {
+		t.Errorf("join: %+v %v; the engine gets the public fields only", joined, err)
 	}
-	if _, err := ledger.EnsureGame(ctx, db, "g", "other-salt", 50); err == nil {
+	if _, err := ledger.JoinGame(ctx, db, "g", "other-salt"); err == nil {
 		t.Error("changing the salt must be refused")
+	}
+	if err := ledger.CreateGame(ctx, db, ledger.Game{Name: "h", Salt: "s", Length: 5, Commitment: a.Commitment()}); err == nil {
+		t.Error("a game without a sealed secret must be refused")
 	}
 	if n, _ := ledger.NextRound(ctx, db, "g"); n != 1 {
 		t.Errorf("next round %d, want 1", n)
@@ -217,6 +239,100 @@ func TestGameChainIsStable(t *testing.T) {
 	_ = ledger.OpenRound(ctx, db, "g", 2, 0)
 	if n, _ := ledger.NextRound(ctx, db, "g"); n != 3 {
 		t.Errorf("next round %d, want 3", n)
+	}
+}
+
+func TestSealLegacyGame(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	chain := fair.NewChain(10)
+	secret, _ := chain.Seed(10)
+	_, err := db.Exec(ctx, `INSERT INTO games (game, chain_secret, chain_length, commitment, salt) VALUES ('g', $1, 10, $2, 'salt')`,
+		secret.String(), chain.Commitment().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := ledger.LoadGame(ctx, db, "g")
+	if err != nil || g.Plain == nil || *g.Plain != secret || g.Sealed != "" {
+		t.Fatalf("legacy row: %+v %v", g, err)
+	}
+	if ok, err := ledger.SealGame(ctx, db, "g", secret, "sealed"); !ok || err != nil {
+		t.Fatalf("seal: %v %v", ok, err)
+	}
+	if ok, _ := ledger.SealGame(ctx, db, "g", secret, "again"); ok {
+		t.Error("a second seal must find nothing to seal")
+	}
+	var plain *string
+	_ = db.QueryRow(ctx, `SELECT chain_secret FROM games WHERE game = 'g'`).Scan(&plain)
+	if g, _ := ledger.LoadGame(ctx, db, "g"); plain != nil || g.Plain != nil || g.Sealed != "sealed" {
+		t.Errorf("after sealing: plain %v, game %+v", plain, g)
+	}
+}
+
+func TestReleaseSeed(t *testing.T) {
+	ctx := context.Background()
+	db := testDB(t)
+	mustGame(t, db, "g")
+	release := func(round, token uint64) string {
+		t.Helper()
+		s, err := ledger.ReleaseSeed(ctx, db, "g", round, token, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if err := ledger.ClaimGame(ctx, db, "g", 5); err != nil {
+		t.Fatal(err)
+	}
+	if s := release(1, 5); s != "not_open" {
+		t.Errorf("before round 1 opened: %s", s)
+	}
+	if err := ledger.OpenRound(ctx, db, "g", 1, 5); err != nil {
+		t.Fatal(err)
+	}
+	if s := release(1, 4); s != "fenced" {
+		t.Errorf("an older engine: %s", s)
+	}
+	if s := release(2, 5); s != "not_open" {
+		t.Errorf("a round not yet opened: %s", s)
+	}
+	if s := release(1, 5); s != "ok" {
+		t.Errorf("the open round: %s", s)
+	}
+	if s := release(1, 5); s != "ok" {
+		t.Errorf("a retry: %s", s)
+	}
+	// A new engine claims the game. It may not take the round its
+	// predecessor was given, and once it opens the next one, the old round
+	// is no longer the newest.
+	if err := ledger.ClaimGame(ctx, db, "g", 6); err != nil {
+		t.Fatal(err)
+	}
+	if s := release(1, 5); s != "fenced" {
+		t.Errorf("the replaced engine: %s", s)
+	}
+	if s := release(1, 6); s != "released" {
+		t.Errorf("a round given to another engine: %s", s)
+	}
+	if err := ledger.OpenRound(ctx, db, "g", 2, 6); err != nil {
+		t.Fatal(err)
+	}
+	if s := release(1, 6); s != "not_open" {
+		t.Errorf("an older round: %s", s)
+	}
+	if s := release(2, 6); s != "ok" {
+		t.Errorf("the new engine's round: %s", s)
+	}
+	if _, err := db.Exec(ctx, `UPDATE rounds SET status = 'ended' WHERE game = 'g' AND round = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if s := release(2, 6); s != "not_open" {
+		t.Errorf("an ended round: %s", s)
+	}
+	var n int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM seed_releases WHERE game = 'g'`).Scan(&n)
+	if n != 2 {
+		t.Errorf("%d releases recorded, want 2", n)
 	}
 }
 

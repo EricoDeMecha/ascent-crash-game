@@ -6,6 +6,7 @@
 //	crash.G.cmd.bet        request/reply       engine.BetRequest → Reply
 //	crash.G.cmd.cashout    request/reply       CashoutRequest    → Reply
 //	crash.G.cmd.snapshot   request/reply       (empty)           → SnapshotReply
+//	crash.G.keeper.seed    engine → keeper     keeper.SeedRequest → keeper.SeedReply
 //
 // Events go out on core NATS, which is at-most-once. Every envelope carries
 // the engine instance and a sequence number, so a gateway that misses one sees
@@ -32,6 +33,7 @@ type Subjects struct {
 	Bet      string
 	Cashout  string
 	Snapshot string
+	Seed     string // the keeper's: a round's seed, for the game's engine only
 }
 
 var validGame = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -48,6 +50,7 @@ func SubjectsFor(game string) (Subjects, error) {
 		Bet:      p + ".cmd.bet",
 		Cashout:  p + ".cmd.cashout",
 		Snapshot: p + ".cmd.snapshot",
+		Seed:     p + ".keeper.seed",
 	}, nil
 }
 

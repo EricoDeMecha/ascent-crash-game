@@ -39,6 +39,19 @@ engine:
   lease_ttl: 6s                # a dead leader's game is down this long before a standby takes over
   holder: ""                   # name in the lease, for operators; empty = host:pid
 
+# The keeper holds the hash-chain secret: whoever has it knows every future
+# crash point. It is stored only sealed, and engines get one round's seed at
+# a time. cmd/keeper runs it; cmd/dev runs one in-process when it has a database.
+keeper:
+  kms: local                   # what seals the secret: local (a key) or vault (Transit)
+  local_key: ${CRASH_SEAL_KEY:-}   # local: 64 hex chars, openssl rand -hex 32. cmd/dev makes one if empty
+  vault:
+    addr: ${VAULT_ADDR:-http://127.0.0.1:8200}
+    token: ${VAULT_TOKEN:-}    # needs only update on <mount>/encrypt/<key> and <mount>/decrypt/<key>
+    mount: transit
+    key: crash-chain
+    namespace: ""              # Vault Enterprise or HCP only
+
 gateway:
   addr: :8080
   dev_auth: true               # trust ?user= on the WebSocket URL. Development only.
